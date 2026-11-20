@@ -108,18 +108,33 @@ Linux AppImage), MCP on its own fixed port with a persisted bearer token, off by
 
 ## 4. Culling
 
-- **Keys:** arrows move, `P` pick / `X` reject / `U` unflag, `1`–`5` stars, `6`–`9` color labels, `Space` loupe,
-  `C` compare (2-up), `N` survey (the selected set side by side), auto-advance after a flag (toggle).
-- **Bursts:** consecutive frames within a short time gap *and* visually similar (perceptual hash distance) form a
-  stack; the grid shows one cover per stack with a count. Near-duplicates across the folder are flagged the same
-  way.
-- **Quality hints** (computed in the background, shown as small badges, never acting on their own):
-  - sharpness — variance of the Laplacian on a downscaled grayscale, **normalized within a burst** (absolute
-    values depend too much on the scene);
-  - exposure — clipped highlights / crushed shadows percentage from the histogram;
-  - later: faces and closed eyes (ONNX model).
-- **Best of burst:** a suggestion (sharpest, no clipping, eyes open), one keystroke to accept.
-- Rejecting never deletes. *Delete rejected…* is a separate, human-only action that moves files to the recycle bin.
+Keys and views: [ui.md §3](ui.md). What's behind them:
+
+- **Marks** (`Culling/MarksStore.cs`): rating 0–5, flag (pick 1 / reject -1 / none 0), color label (Lightroom's
+  names: Red, Yellow, Green, Blue, Purple) on the photo's catalog row — so they follow a renamed or moved file.
+  `POST /api/marks` takes any number of changes and answers with every touched photo's marks *before* and
+  *after*: the UI shows a mark at once (optimistic), and **undo** is just sending the "before" back (Ctrl+Z /
+  Ctrl+Y, 200 steps). Changes go out as a `marks` event, so other views (and later Claude's) stay in sync.
+- **Sidecars** (`Culling/Sidecars.cs`, §3): written half a second after the last change (coalesced, flushed on
+  exit), merged into an existing sidecar. On scan, a photo yape hasn't seen before gets its marks from its
+  sidecar, else from XMP inside the file (Lightroom writes JPEG ratings there).
+- **Analysis** (`Culling/Analyzer.cs`, background after a scan, two at a time, 240 photos in ~25 s), on a
+  1024 px decode:
+  - sharpness — variance of the Laplacian on grayscale. Only ever compared **within a burst** (a foggy
+    landscape is "soft" next to a brick wall, so an absolute threshold would be noise);
+  - clipping — share of pixels blown to white (every channel ≥ 250; a red sky with R = 255 isn't "blown") and
+    crushed to black (luminance ≤ 5);
+  - dHash — 64-bit difference hash for "looks alike".
+  Results are stamped with fingerprint + `Analyzer.Version`, so an edited file or a changed metric is measured
+  again.
+- **Bursts and hints** (`Culling/Bursts.cs`), worked out when the list is built (they depend on neighbours, so
+  they aren't stored): consecutive frames of one camera ≤ 2 s apart whose dHashes differ in ≤ 16 of 64 bits.
+  Hints: *soft* (< 50 % of the burst's sharpest frame), *clipped* (> 2 % blown), *dark* (> 20 % crushed).
+  **Suggested** frame of a burst: the sharpest one that isn't clipped. Hints are badges and a filter — they
+  never flag anything themselves. *Later:* faces / closed eyes (ONNX), near-duplicates across a folder.
+- **Delete rejected…** (palette): moves the rejected photos *of the current view* and their sidecars to the
+  Recycle Bin / freedesktop Trash (`Culling/Trash.cs`) after a confirmation with the count; the backend checks
+  each one is still rejected, whatever ids it's sent.
 
 ## 5. Organizing
 

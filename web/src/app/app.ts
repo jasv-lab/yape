@@ -1,15 +1,31 @@
-import { ChangeDetectionStrategy, Component, computed, inject, viewChild } from '@angular/core'
+import { HttpClient } from '@angular/common/http'
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  effect,
+  inject,
+  signal,
+  untracked,
+  viewChild,
+} from '@angular/core'
+import { filter, switchMap } from 'rxjs'
+import { FilterBar } from './culling/filter-bar'
+import { Marks } from './culling/marks'
+import { PhotoView } from './culling/photo-view'
+import { Survey } from './culling/survey'
 import { Commands } from './core/commands'
-import { UiState } from './core/ui-state'
+import { NO_FILTERS, UiState } from './core/ui-state'
 import { Updates } from './core/updates'
-import { Library } from './library/library'
+import { errorText, Library, Photo } from './library/library'
 import { LibraryActions, THUMB_SIZES } from './library/library-actions'
 import { PhotoGrid } from './library/photo-grid'
 import { Palette } from './palette/palette'
 import { Sidebar } from './shell/sidebar'
 import { StatusBar } from './shell/status-bar'
 import { Icon } from './ui/icon'
-import { NoticesHost } from './ui/notices'
+import { Confirm } from './ui/confirm-dialog'
+import { Notices, NoticesHost } from './ui/notices'
 
 /**
  * The window: top bar, sidebar, the main area (Grid now; Photo view and the Edit panel with the Library
@@ -18,7 +34,7 @@ import { NoticesHost } from './ui/notices'
 @Component({
   selector: 'app-root',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Icon, Sidebar, StatusBar, PhotoGrid, NoticesHost],
+  imports: [Icon, Sidebar, StatusBar, PhotoGrid, NoticesHost, FilterBar, PhotoView, Survey],
   host: {
     class: 'flex h-full flex-col',
     '(window:keydown)': 'commands.handleKey($event)',
@@ -51,7 +67,7 @@ import { NoticesHost } from './ui/notices'
       @if (sidebar()) {
         <y-sidebar />
       }
-      <main class="flex min-w-0 flex-1 flex-col bg-canvas">
+      <main class="relative flex min-w-0 flex-1 flex-col bg-canvas">
         @if (library.folders().length === 0 && !library.loading()) {
           <div class="m-auto flex max-w-sm flex-col items-center gap-3 text-center">
             <y-icon name="photos" [size]="40" class="text-faint" />
@@ -73,7 +89,7 @@ import { NoticesHost } from './ui/notices'
           <div
             class="flex h-9 shrink-0 items-center gap-3 border-b border-line bg-bg px-3 text-[12px] text-muted"
           >
-            <!-- The chip filter bar (docs/ui.md §2) lands here with Culling. -->
+            <y-filter-bar />
             <span class="flex-1"></span>
             <y-icon name="minus" [size]="12" class="text-faint" />
             <input
@@ -89,10 +105,34 @@ import { NoticesHost } from './ui/notices'
             />
             <y-icon name="plus" [size]="12" class="text-faint" />
           </div>
-          @if (library.visible().length) {
-            <y-photo-grid [photos]="library.visible()" [size]="thumbSize()" (zoom)="actions.resize($event)" />
+          @if (library.shown().length) {
+            <y-photo-grid
+              [photos]="library.shown()"
+              [viewKey]="viewKey()"
+              [size]="thumbSize()"
+              (zoom)="actions.resize($event)"
+              (open)="openPhoto($event)"
+            />
+          } @else if (library.visible().length) {
+            <p class="m-auto text-[12.5px] text-muted">
+              No photos match the filters.
+              <button class="text-accent hover:underline" (click)="library.setFilters(noFilters)">
+                Clear them
+              </button>
+            </p>
           } @else {
             <p class="m-auto text-[12.5px] text-muted">{{ emptyText() }}</p>
+          }
+          @if (mode() === 'photo' && photoStart() !== null) {
+            <y-photo-view [photos]="photoList()" [startId]="photoStart()!" (close)="backToGrid($event.id)" />
+          } @else if (mode() === 'survey') {
+            <y-survey
+              [photos]="surveyPhotos()"
+              [startId]="surveyStart()"
+              [title]="surveyTitle()"
+              (close)="backToGrid($event?.id ?? null)"
+              (open)="openSingle($event)"
+            />
           }
         }
       </main>
@@ -110,6 +150,35 @@ export class App {
   private readonly ui = inject(UiState)
   private readonly updates = inject(Updates)
   private readonly grid = viewChild(PhotoGrid)
+  private readonly photoView = viewChild(PhotoView)
+  private readonly survey = viewChild(Survey)
+  private readonly marks = inject(Marks)
+  private readonly confirm = inject(Confirm)
+  private readonly notices = inject(Notices)
+  private readonly http = inject(HttpClient)
+
+  protected readonly noFilters = NO_FILTERS
+  /** What's in front: the grid, one photo, or several side by side (docs/ui.md §2). */
+  protected readonly mode = signal<'grid' | 'photo' | 'survey'>('grid')
+  protected readonly photoStart = signal<number | null>(null)
+  private readonly surveyIds = signal<number[]>([])
+  protected readonly surveyStart = signal<number | null>(null)
+  protected readonly surveyTitle = signal('Survey')
+  protected readonly viewKey = computed(() => `${this.library.view().folderId}:${this.library.view().dir}`)
+
+  /** The photo view goes through what the grid shows; a burst frame opened from a survey, through all of them. */
+  protected readonly photoList = computed(() => {
+    const shown = this.library.shown()
+    const start = this.photoStart()
+    return shown.some((p) => p.id === start) ? shown : this.library.filtered()
+  })
+  /** The survey's photos, live (their marks change while you look at them). */
+  protected readonly surveyPhotos = computed(() => {
+    const byId = new Map(this.library.photos().map((p) => [p.id, p]))
+    return this.surveyIds()
+      .map((id) => byId.get(id))
+      .filter((p): p is Photo => !!p)
+  })
 
   protected readonly sizes = THUMB_SIZES
   protected readonly sidebar = computed(() => this.ui.state().sidebar)
@@ -138,8 +207,154 @@ export class App {
     this.ui.update({ thumbSize: THUMB_SIZES[index] })
   }
 
+  /** Enter / double-click in the grid: a collapsed burst opens side by side, anything else on its own. */
+  protected openPhoto(p: Photo) {
+    if (p.burst && !this.library.expandedBursts().has(p.burst.id)) {
+      const frames = this.library.burstOf(p.burst.id)
+      this.openSurvey(
+        frames.map((f) => f.id),
+        frames.find((f) => f.burst?.best)?.id ?? p.id,
+        `Burst of ${frames.length}`,
+      )
+    } else this.openSingle(p)
+  }
+
+  protected openSingle(p: Photo) {
+    this.photoStart.set(p.id)
+    this.mode.set('photo')
+  }
+
+  private openSurvey(ids: number[], start: number | null, title: string) {
+    this.surveyIds.set(ids)
+    this.surveyStart.set(start)
+    this.surveyTitle.set(title)
+    this.mode.set('survey')
+  }
+
+  /** Back from the photo view or survey, with the grid's focus on the photo you were looking at. */
+  protected backToGrid(id: number | null) {
+    this.mode.set('grid')
+    queueMicrotask(() => {
+      const grid = this.grid()
+      if (!grid) return
+      if (id !== null) grid.focusPhoto(id)
+      grid.focusGrid()
+    })
+  }
+
+  private deleteRejected() {
+    const rejected = this.library.visible().filter((p) => p.flag < 0)
+    if (!rejected.length) return
+    const many = rejected.length > 1
+    this.confirm
+      .ask({
+        title: `Delete ${rejected.length} rejected photo${many ? 's' : ''}?`,
+        message:
+          'They go to the Recycle Bin together with their sidecars, so they can still be restored from there. Only photos in this view that are flagged as rejected are touched.',
+        actions: [
+          { id: 'delete', label: 'Move to Recycle Bin' },
+          { id: 'cancel', label: 'Cancel' },
+        ],
+      })
+      .pipe(
+        filter((a) => a === 'delete'),
+        switchMap(() =>
+          this.http.post<{ trashed: number; failed: { name: string; error: string }[] }>(
+            '/api/photos/trash-rejected',
+            { ids: rejected.map((p) => p.id) },
+          ),
+        ),
+      )
+      .subscribe({
+        next: (r) =>
+          this.notices.show(
+            r.failed.length
+              ? `Moved ${r.trashed} to the Recycle Bin; ${r.failed.length} failed: ${r.failed[0].error}`
+              : `Moved ${r.trashed} rejected photo${r.trashed === 1 ? '' : 's'} to the Recycle Bin.`,
+            r.failed.length ? 'error' : 'info',
+          ),
+        error: (e) => this.notices.show(errorText(e), 'error'),
+      })
+  }
+
   constructor() {
     this.actions.register()
+    this.marks.register()
+
+    // The culling keys act on whatever is in front.
+    effect(() => {
+      const mode = this.mode()
+      untracked(() =>
+        this.marks.target.set(
+          mode === 'photo'
+            ? {
+                ids: () => (this.photoView()?.photo() ? [this.photoView()!.photo()!.id] : []),
+                current: () => this.photoView()?.photo() ?? null,
+                advance: () => this.photoView()?.advance(),
+              }
+            : mode === 'survey'
+              ? {
+                  ids: () => (this.survey()?.focused() ? [this.survey()!.focused()!.id] : []),
+                  current: () => this.survey()?.focused() ?? null,
+                  advance: () => this.survey()?.advance(),
+                }
+              : {
+                  ids: () => this.grid()?.targetIds() ?? [],
+                  current: () => this.grid()?.focused() ?? null,
+                  advance: () => this.grid()?.advance(),
+                },
+        ),
+      )
+    })
+
+    const inGrid = () => this.mode() === 'grid' && !!this.grid()
+    this.commands.register(
+      {
+        id: 'view.survey',
+        label: 'Survey the selection side by side',
+        group: 'View',
+        shortcut: 'N',
+        when: () => inGrid() && this.grid()!.selected().size > 1,
+        run: () => {
+          const sel = this.grid()!.selected()
+          const ids = this.library
+            .shown()
+            .filter((p) => sel.has(p.id))
+            .map((p) => p.id)
+          this.openSurvey(ids, this.grid()!.focused()?.id ?? null, `${ids.length} selected`)
+        },
+      },
+      {
+        id: 'view.stack',
+        label: 'Expand / collapse the burst',
+        group: 'View',
+        icon: 'collection',
+        shortcut: 'S',
+        when: () => inGrid() && !!this.grid()!.focused()?.burst,
+        run: () => {
+          const p = this.grid()!.focused()!
+          this.library.toggleBurst(p.burst!.id)
+          queueMicrotask(() => this.grid()?.focusPhoto(p.id))
+        },
+      },
+      {
+        id: 'view.filmstrip',
+        label: 'Toggle filmstrip',
+        group: 'View',
+        shortcut: 'F',
+        when: () => this.mode() === 'photo',
+        run: () => this.ui.update({ filmstrip: !this.ui.state().filmstrip }),
+      },
+      {
+        id: 'library.deleteRejected',
+        label: 'Delete rejected photos…',
+        group: 'Library',
+        icon: 'trash',
+        when: () => this.library.visible().some((p) => p.flag < 0),
+        run: () => this.deleteRejected(),
+      },
+    )
+
     this.commands.register(
       {
         id: 'app.palette',

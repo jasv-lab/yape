@@ -1,7 +1,7 @@
 # Synthetic sample photos for development (python dev/make-samples.py [count]) → dev/photos (git-ignored).
 # Landscapes drawn from random hills, sun and sky; real EXIF (capture time, camera, lens, exposure,
 # orientation) so the library has something to sort and show. Some come in bursts (a second apart, the
-# same scene shifted a little) for culling; a few are portrait via the EXIF orientation tag, a few TIFFs.
+# same scene shifted a little, now and then one blurred by "camera shake") for culling, a few overexposed; a few are portrait via the EXIF orientation tag, a few TIFFs.
 import os
 import random
 import sys
@@ -85,6 +85,11 @@ while made < count:
             orientation = 6
         else:
             img = scene(seed, shift=b)
+        # Culling material: in bursts, a frame with camera shake now and then, and the odd overexposed shot.
+        if burst > 1 and b > 0 and random.random() < 0.35:
+            img = img.filter(ImageFilter.GaussianBlur(6))
+        if random.random() < 0.05:
+            img = img.point(lambda v: min(255, int(v * 1.9 + 40)))
         name = f'DSCF{1000 + n:04d}'
         exif = exif_for(when + timedelta(seconds=b), cam, orientation)
         if made % 40 == 39:

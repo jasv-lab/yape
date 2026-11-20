@@ -77,27 +77,38 @@ apps aren't on Mobbin, so culling is designed from first principles). Reference 
 
 ## 3. Culling
 
-- **Keys** (single letters, no modifiers):
+- **Keys** (single letters, no modifiers; they act on the grid's selection — or the photo in focus — in the
+  grid, on the one photo in the photo view, on the focused tile in a survey):
 
   | Key | Action |
   |---|---|
   | ← → (↑ ↓ in grid) | move |
   | P / X / U | pick / reject / unflag |
-  | 0–5 | stars (0 clears) |
-  | 6–9 | color labels |
-  | Enter / Esc | Photo view / back to Grid |
-  | Space | toggle 100 % zoom at the cursor (Photo); quick look (Grid) |
-  | C / N | compare / survey |
-  | S | expand / collapse the stack |
   | Shift+P / Shift+X | flag and stay (no auto-advance) |
+  | 0–5 | stars (0 clears) |
+  | 6–9 | color label red / yellow / green / blue; the same key again clears it (purple: palette) |
+  | Ctrl+Z / Ctrl+Y | undo / redo a mark |
+  | Enter / Esc | open (photo view, or survey for a collapsed burst) / back to the grid |
+  | Space or click | photo view: 100 % at the cursor (drag to pan); Esc / Space back to fit |
+  | N | survey the selection side by side |
+  | S | expand / collapse the burst in focus |
+  | F | photo view: filmstrip on/off |
 
-- **Auto-advance** after a flag or rating, on by default (Caps Lock-style toggle in the palette and status bar).
-- **Bursts** show as one cover with a count; S opens the stack in place. The cover is the best-of-burst
-  suggestion (badge "suggested"); Enter on a stack opens Compare with the suggestion as the select.
-- **Quality hints** are small badges (soft, clipped, eyes closed later) and a chip in the filter bar
-  ("Hints: soft") — they never flag anything on their own.
-- Reject is a flag, not a delete. Rejected photos dim in the grid; *Delete rejected…* is a palette command with a
-  count and a recycle-bin confirmation.
+- **Auto-advance** after a flag or rating of one photo, on by default; toggled in the status bar or palette.
+- **Bursts** show as one cover with a count badge: the suggested frame (sharpest without blown highlights).
+  S expands the burst in place; **Enter on a collapsed burst opens a survey of its frames** with the suggestion
+  in focus — mark them there (P on the keeper, X on the rest), Enter one to see it large.
+- **Survey** (N, or a burst): the photos tiled as large as they fit. Rejected tiles dim but stay, so an undo
+  doesn't reshuffle them. (A separate 2-up Compare with locked zoom is left for later; survey covers it.)
+- **Photo view:** the 1600 px thumbnail at once, the full file for 100 % (TIFFs rendered once to a full-size
+  JPEG and cached), neighbours preloaded; header with name and EXIF, marks and hints; filmstrip below.
+- **Quality hints** are small badges (soft, clipped, dark; eyes closed later) and the Hints chip — they never
+  flag anything on their own. **While any filter is on, bursts don't collapse**: the "soft" filter is there to
+  find every soft frame, not one per burst.
+- Reject is a flag, not a delete. Rejected photos dim; *Delete rejected…* (palette) moves the rejected photos
+  of the current view to the Recycle Bin after a confirmation with the count.
+- Status bar: photo count, how many shown / selected / picked / rejected, scan / analysis / thumbnail
+  progress, the auto-advance toggle.
 
 **Czech keyboard:** the digit row types `+ěščřžýáíé` without Shift. Digit shortcuts match on the physical key
 (`KeyboardEvent.code` = `Digit3`), letters on the typed character (`key` = `p`), so both work on QWERTY and

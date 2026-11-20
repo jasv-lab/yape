@@ -54,8 +54,9 @@ export class Commands {
   /** Global keydown dispatch. Returns true when the event was consumed. */
   handleKey(e: KeyboardEvent): boolean {
     const combo = comboOf(e)
-    // Single keys (P, 3, Space…) belong to whatever text field has focus; Ctrl combos still work there.
-    if (!e.ctrlKey && !e.metaKey && isTextField(e.target)) return false
+    // Single keys (P, 3, Space…) and the editing combos (Ctrl+Z, Ctrl+A…) belong to whatever text field
+    // has focus; other Ctrl combos (Ctrl+K) still work there.
+    if (isTextField(e.target) && ((!e.ctrlKey && !e.metaKey) || TEXT_COMBOS.has(combo))) return false
     for (const c of this.commands.values()) {
       const match = c.shortcut === combo || !!c.also?.includes(combo)
       if (!c.local && match && (!c.when || c.when())) {
@@ -86,6 +87,9 @@ export function comboOf(
   parts.push(key === ' ' ? 'Space' : key)
   return parts.join('+')
 }
+
+/** What a text field does itself. */
+const TEXT_COMBOS = new Set(['Ctrl+Z', 'Ctrl+Y', 'Ctrl+Shift+Z', 'Ctrl+A', 'Ctrl+C', 'Ctrl+V', 'Ctrl+X'])
 
 /** Keys taken by position like the digits: on Czech, '-' and '=' live elsewhere or need Shift/AltGr. */
 const PHYSICAL: Record<string, string> = {

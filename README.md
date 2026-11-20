@@ -7,14 +7,15 @@ server so Claude can help cull, categorize and edit.
 A .NET 10 host (Kestrel on 127.0.0.1 + a Photino desktop window) with an Angular UI, like
 [yadbc](https://github.com/jasv-lab/yadbc). Windows first; Linux later.
 
-Status: library — add folders, scan (EXIF, renames and moves keep their identity), thumbnails, folder tree,
-virtualized grid. Next: culling. Design: [docs/design.md](docs/design.md) ·
+Status: library and culling — folders, scanning, thumbnails, grid; pick / reject / stars / labels with undo and
+XMP sidecars, bursts with a suggested frame, sharpness and clipping hints, photo view, survey, filters.
+Next: develop (the renderer). Design: [docs/design.md](docs/design.md) ·
 UI: [docs/ui.md](docs/ui.md).
 
 ## Layout
 
 ```
-src/Yape.Host/   .NET host — modules by domain: Hosting/, Library/ (Culling/, Develop/… to come)
+src/Yape.Host/   .NET host — modules by domain: Hosting/, Library/, Culling/ (Develop/… to come)
 tests/           backend tests: dotnet test yape.slnx
 web/             Angular (zoneless) + CDK + Tailwind; builds into src/Yape.Host/wwwroot
 dev/             packaging scripts, icon generator

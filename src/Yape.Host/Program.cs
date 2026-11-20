@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Velopack;
+using Yape.Host.Culling;
 using Yape.Host.Hosting;
 using Yape.Host.Library;
 
@@ -48,6 +49,11 @@ public static class Program
         builder.Services.AddSingleton<LibraryStore>();
         builder.Services.AddSingleton<Thumbnails>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<Thumbnails>());
+        builder.Services.AddSingleton<MarksStore>();
+        builder.Services.AddSingleton<Analyzer>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<Analyzer>());
+        builder.Services.AddSingleton<Sidecars>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<Sidecars>());
         builder.Services.AddSingleton<Scanner>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<Scanner>());
 
@@ -62,6 +68,7 @@ public static class Program
         app.MapUiStateEndpoints();
         app.MapUpdateEndpoints();
         app.MapLibraryEndpoints();
+        app.MapCullingEndpoints();
         app.Map("/ws", (HttpContext ctx, Events events) => events.Handle(ctx));
         app.MapFallbackToFile("index.html");
 

@@ -61,7 +61,31 @@ public static class LibraryEndpoints
             return Results.NoContent();
         });
 
-        app.MapGet("/api/photos", (long? folderId, LibraryStore store) => store.Photos(folderId));
+        // Photos with their marks, burst and hints (Culling/Bursts.cs), flat for the grid.
+        app.MapGet("/api/photos", (long? folderId, LibraryStore store) =>
+            Culling.Bursts.Annotate(store.Photos(folderId)).Select(v => new
+            {
+                v.Photo.Id,
+                v.Photo.FolderId,
+                v.Photo.Dir,
+                v.Photo.Name,
+                v.Photo.Format,
+                v.Photo.Width,
+                v.Photo.Height,
+                v.Photo.TakenAt,
+                v.Photo.Camera,
+                v.Photo.Lens,
+                v.Photo.Iso,
+                v.Photo.Exposure,
+                v.Photo.Aperture,
+                v.Photo.FocalLength,
+                v.Photo.Fingerprint,
+                v.Photo.Rating,
+                v.Photo.Flag,
+                v.Photo.Label,
+                v.Burst,
+                v.Hints,
+            }));
 
         // <img src> can't send the token header: /img takes it in the query (LocalSecurityMiddleware).
         // The URL carries the fingerprint (?v=), so the browser may cache it for good.

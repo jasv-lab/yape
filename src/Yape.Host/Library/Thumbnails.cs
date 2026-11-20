@@ -55,7 +55,7 @@ public sealed class Thumbnails : BackgroundService
         return lazy.Value.WaitAsync(ct);
     }
 
-    async Task<string?> RenderToCacheAsync(string source, int size, string target)
+    async Task<string?> RenderToCacheAsync(string source, int size, string target, int q = 82)
     {
         await _slots.WaitAsync();
         try
@@ -64,7 +64,8 @@ public sealed class Thumbnails : BackgroundService
             {
                 try
                 {
-                    var bytes = Render(source, size);
+                    using var img = LoadSrgb8(source, size);
+                    var bytes = img.JpegsaveBuffer(q: q, keep: Enums.ForeignKeep.None, optimizeCoding: true);
                     Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                     var tmp = target + ".tmp";
                     File.WriteAllBytes(tmp, bytes);
@@ -94,21 +95,39 @@ public sealed class Thumbnails : BackgroundService
     /// </summary>
     public static byte[] Render(string path, int size)
     {
-        using var thumb = Image.Thumbnail(path, size, height: size, size: Enums.Size.Down,
+        using var img = LoadSrgb8(path, size);
+        return img.JpegsaveBuffer(q: 82, keep: Enums.ForeignKeep.None, optimizeCoding: true);
+    }
+
+    /// <summary>The photo upright, at most <paramref name="size"/> px, as 8-bit sRGB with 3 bands (see Render).</summary>
+    public static Image LoadSrgb8(string path, int size)
+    {
+        var img = Image.Thumbnail(path, size, height: size, size: Enums.Size.Down,
             inputProfile: "srgb", outputProfile: "srgb", intent: Enums.Intent.Perceptual);
-        var img = thumb;
         // Transparency (a TIFF with alpha): over the neutral canvas gray.
         if (img.HasAlpha()) img = img.Flatten(background: [43, 43, 43]);
         if (img.Bands == 1) img = img.Colourspace(Enums.Interpretation.Srgb);
         if (img.Format != Enums.BandFormat.Uchar) img = img.Colourspace(Enums.Interpretation.Srgb).Cast(Enums.BandFormat.Uchar);
-        try
+        return img;
+    }
+
+    /// <summary>
+    /// The photo at full size for the loupe's 100 % view: a JPEG is served as it is (the web view applies
+    /// its orientation and color profile itself); anything else (TIFF) is rendered once to a full-size sRGB
+    /// JPEG and cached.
+    /// </summary>
+    public async Task<(string Path, string ContentType)?> GetFullAsync(long photoId, CancellationToken ct = default)
+    {
+        if (_store.File(photoId) is not var (path, fingerprint)) return null;
+        var ext = Path.GetExtension(path).ToLowerInvariant();
+        if (ext is ".jpg" or ".jpeg" or ".jpe") return (path, "image/jpeg");
+        var target = Path.Combine(_dir, fingerprint[..2], $"{fingerprint}-full.jpg");
+        if (!File.Exists(target))
         {
-            return img.JpegsaveBuffer(q: 82, keep: Enums.ForeignKeep.None, optimizeCoding: true);
+            var lazy = _inFlight.GetOrAdd(target, t => new Lazy<Task<string?>>(() => RenderToCacheAsync(path, 100_000, t, q: 92)));
+            if (await lazy.Value.WaitAsync(ct) is null) return null;
         }
-        finally
-        {
-            if (!ReferenceEquals(img, thumb)) img.Dispose();
-        }
+        return (target, "image/jpeg");
     }
 
     /// <summary>Queues the grid-size thumbnails of these photos for the background fill.</summary>

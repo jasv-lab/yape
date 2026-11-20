@@ -12,8 +12,8 @@ import {
   output,
   signal,
   untracked,
-  viewChild,
 } from '@angular/core'
+import { Icon } from '../ui/icon'
 import { Library, Photo } from './library'
 
 const GAP = 4
@@ -25,12 +25,17 @@ const WHEEL_STEP = 40
 /**
  * The library grid (docs/ui.md §2): virtualized — only the rows on screen (plus a few) exist in the DOM,
  * so a folder of 20,000 photos scrolls like one of 20. Square cells, each photo letterboxed on the neutral
- * canvas. Selection: click, Ctrl+click toggles, Shift+click / Shift+arrows extend; Ctrl+A all; Esc none.
+ * canvas, with its marks and hints as small overlays. Selection: click, Ctrl+click toggles, Shift+click /
+ * Shift+arrows extend; Ctrl+A all; Esc none. Enter or double-click opens.
  * Ctrl+wheel (or a trackpad pinch) changes the thumbnail size, keeping the photo under the cursor in place.
+ *
+ * Focus and selection are kept by photo id, so marking a photo (which may hide it behind a filter) or a
+ * rescan keeps your place; switching folders (`viewKey`) starts over at the top.
  */
 @Component({
   selector: 'y-photo-grid',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [Icon],
   host: {
     class: 'relative block min-h-0 flex-1 overflow-y-auto outline-none',
     tabindex: '0',
@@ -43,24 +48,51 @@ const WHEEL_STEP = 40
   template: `
     <div class="relative" [style.height.px]="totalHeight()">
       @for (cell of cells(); track cell.photo.id) {
+        @let p = cell.photo;
         <div
           class="cell"
           role="gridcell"
-          [class.selected]="selected().has(cell.photo.id)"
-          [class.focused]="cell.index === focus()"
+          [class.selected]="selected().has(p.id)"
+          [class.focused]="p.id === focusId()"
+          [class.rejected]="p.flag < 0"
           [style.transform]="'translate(' + cell.x + 'px,' + cell.y + 'px)'"
           [style.width.px]="layout().cell"
           [style.height.px]="layout().cell"
-          [title]="cell.photo.name"
+          [title]="tooltip(p)"
           (mousedown)="onClick($event, cell.index)"
-          (dblclick)="open.emit(cell.photo)"
+          (dblclick)="open.emit(p)"
         >
-          <img
-            [src]="library.thumbUrl(cell.photo, thumbRes())"
-            [alt]="cell.photo.name"
-            decoding="async"
-            draggable="false"
-          />
+          <img [src]="library.thumbUrl(p, thumbRes())" [alt]="p.name" decoding="async" draggable="false" />
+
+          @if (p.flag !== 0 || p.label) {
+            <div class="marks top">
+              @if (p.flag > 0) {
+                <span class="pick" title="Picked"><y-icon name="flag" [size]="12" /></span>
+              } @else if (p.flag < 0) {
+                <span class="reject" title="Rejected"><y-icon name="x" [size]="12" /></span>
+              }
+              <span class="flex-1"></span>
+              @if (p.label) {
+                <span class="label" [attr.data-label]="p.label" [title]="p.label + ' label'"></span>
+              }
+            </div>
+          }
+          @if (p.rating || p.hints.length || (p.burst && !expanded().has(p.burst.id))) {
+            <div class="marks bottom">
+              @if (p.rating) {
+                <span class="stars" [title]="p.rating + ' stars'">{{ '★'.repeat(p.rating) }}</span>
+              }
+              @for (h of p.hints; track h) {
+                <span class="hint" [title]="hintText[h]">{{ h }}</span>
+              }
+              <span class="flex-1"></span>
+              @if (p.burst && !expanded().has(p.burst.id)) {
+                <span class="stack" [title]="'Burst of ' + p.burst.size + ' — S expands, Enter compares'">
+                  <y-icon name="collection" [size]="11" />{{ p.burst.size }}
+                </span>
+              }
+            </div>
+          }
         </div>
       }
     </div>
@@ -90,12 +122,76 @@ const WHEEL_STEP = 40
       outline: 1px solid var(--fg-muted);
       outline-offset: 1px;
     }
+    .cell.rejected img {
+      opacity: 0.3;
+    }
     img {
       max-width: 100%;
       max-height: 100%;
       object-fit: contain;
       /* no flash of a broken-image icon while the thumbnail renders */
       color: transparent;
+    }
+    .marks {
+      position: absolute;
+      left: 6px;
+      right: 6px;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      pointer-events: none;
+      font-size: 10.5px;
+      line-height: 1;
+    }
+    .marks.top {
+      top: 6px;
+    }
+    .marks.bottom {
+      bottom: 6px;
+    }
+    .marks > span:not(.flex-1) {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 2px 4px;
+      border-radius: 3px;
+      background: rgb(0 0 0 / 0.55);
+      color: #eee;
+    }
+    .pick {
+      color: #fff !important;
+    }
+    .reject {
+      color: var(--reject) !important;
+    }
+    .stars {
+      color: var(--star) !important;
+      letter-spacing: 1px;
+    }
+    .hint {
+      color: #f5b740 !important;
+    }
+    .label {
+      width: 10px;
+      height: 10px;
+      padding: 0 !important;
+      border-radius: 50% !important;
+      border: 1px solid rgb(0 0 0 / 0.5);
+    }
+    .label[data-label='Red'] {
+      background: #e5484d !important;
+    }
+    .label[data-label='Yellow'] {
+      background: #f5d90a !important;
+    }
+    .label[data-label='Green'] {
+      background: #46a758 !important;
+    }
+    .label[data-label='Blue'] {
+      background: #3e63dd !important;
+    }
+    .label[data-label='Purple'] {
+      background: #8e4ec6 !important;
     }
   `,
 })
@@ -104,18 +200,35 @@ export class PhotoGrid {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef)
 
   readonly photos = input.required<Photo[]>()
+  /** Changes when the user switches to another folder: selection and scroll start over. */
+  readonly viewKey = input('')
   /** Requested cell size in CSS px; the real one stretches a little so the row fills the width. */
   readonly size = input(180)
   readonly open = output<Photo>()
   /** Ctrl+wheel: one step larger (1) or smaller (-1). The parent owns the size. */
   readonly zoom = output<1 | -1>()
 
+  protected readonly hintText: Record<string, string> = {
+    soft: 'Softer than the sharpest frame of its burst',
+    clipped: 'Blown highlights',
+    dark: 'Crushed shadows',
+  }
+
   protected readonly scrollTop = signal(0)
   private readonly width = signal(0)
   private readonly height = signal(0)
 
   readonly selected = signal(new Set<number>())
-  readonly focus = signal(0)
+  readonly focusId = signal<number | null>(null)
+  protected readonly expanded = this.library.expandedBursts
+  /** Index of the focused photo in the list (it may have moved, or gone: then the one now in its place). */
+  readonly focusIndex = computed(() => {
+    const id = this.focusId()
+    const i = id === null ? -1 : this.photos().findIndex((p) => p.id === id)
+    return i < 0 ? Math.min(this.lastIndex, Math.max(0, this.photos().length - 1)) : i
+  })
+  readonly focused = computed(() => this.photos()[this.focusIndex()] ?? null)
+  private lastIndex = 0
   private anchor = 0
   private wheel = 0
   /** The photo that was under the cursor when the size changed, and where (px from the grid's top). */
@@ -173,24 +286,83 @@ export class PhotoGrid {
       el.scrollTop = Math.max(0, GAP + Math.floor(anchor.index / cols) * row + row / 2 - anchor.y)
     })
 
-    // A different set of photos (another folder): start at the top with nothing selected.
+    // Another folder: start at the top with nothing selected.
     effect(() => {
-      this.photos()
+      this.viewKey()
       untracked(() => {
         this.selected.set(new Set())
-        this.focus.set(0)
+        this.focusId.set(null)
+        this.lastIndex = 0
         this.anchor = 0
         this.host.nativeElement.scrollTop = 0
       })
     })
+
+    // The list changed under us (a mark hid a photo behind a filter, a rescan): drop selected photos that
+    // are gone, and remember where the focus is for when its photo disappears.
+    effect(() => {
+      const ids = new Set(this.photos().map((p) => p.id))
+      untracked(() => {
+        const sel = this.selected()
+        if ([...sel].some((id) => !ids.has(id)))
+          this.selected.set(new Set([...sel].filter((id) => ids.has(id))))
+        const focus = this.focusId()
+        if (focus !== null && !ids.has(focus)) {
+          const next = this.photos()[Math.min(this.lastIndex, this.photos().length - 1)]
+          this.focusId.set(next?.id ?? null)
+          if (next && sel.has(focus)) this.selected.set(new Set([next.id]))
+        }
+      })
+    })
+    effect(() => (this.lastIndex = this.focusIndex()))
+  }
+
+  /** The photos culling keys act on: the selection, or else the focused photo. */
+  targetIds(): number[] {
+    const sel = this.selected()
+    if (sel.size) return [...sel]
+    const f = this.focused()
+    return f ? [f.id] : []
+  }
+
+  /** Moves focus (and a single selection) to the photo at this index, scrolling it into view. */
+  focusAt(index: number, extend = false) {
+    const photos = this.photos()
+    if (!photos.length) return
+    const target = Math.max(0, Math.min(photos.length - 1, index))
+    if (extend) this.selectRange(this.anchor, target, false)
+    else {
+      this.selected.set(new Set([photos[target].id]))
+      this.anchor = target
+    }
+    this.focusId.set(photos[target].id)
+    this.reveal(target)
+  }
+
+  focusPhoto(id: number) {
+    const i = this.photos().findIndex((p) => p.id === id)
+    if (i >= 0) this.focusAt(i)
+  }
+
+  /** Auto-advance after a mark. */
+  advance() {
+    this.focusAt(this.focusIndex() + 1)
+  }
+
+  focusGrid() {
+    this.host.nativeElement.focus({ preventScroll: true })
+  }
+
+  protected tooltip(p: Photo): string {
+    return [p.name, p.takenAt?.replace('T', ' '), p.camera].filter(Boolean).join(' · ')
   }
 
   protected onClick(e: MouseEvent, index: number) {
     if (e.button !== 0) return
-    this.host.nativeElement.focus({ preventScroll: true })
+    this.focusGrid()
+    const id = this.photos()[index].id
     if (e.shiftKey) this.selectRange(this.anchor, index, e.ctrlKey)
     else if (e.ctrlKey || e.metaKey) {
-      const id = this.photos()[index].id
       this.selected.update((s) => {
         const next = new Set(s)
         if (!next.delete(id)) next.add(id)
@@ -198,10 +370,10 @@ export class PhotoGrid {
       })
       this.anchor = index
     } else {
-      this.selected.set(new Set([this.photos()[index].id]))
+      this.selected.set(new Set([id]))
       this.anchor = index
     }
-    this.focus.set(index)
+    this.focusId.set(id)
   }
 
   protected onKey(e: KeyboardEvent) {
@@ -227,20 +399,18 @@ export class PhotoGrid {
       this.selected.set(new Set())
       return
     }
+    if (e.key === 'Enter' && this.focused()) {
+      e.preventDefault()
+      this.open.emit(this.focused()!)
+      return
+    }
     let target: number | null = null
-    if (e.key in moves) target = this.focus() + moves[e.key]
+    if (e.key in moves) target = this.focusIndex() + moves[e.key]
     else if (e.key === 'Home') target = 0
     else if (e.key === 'End') target = count - 1
-    if (target === null) return
+    if (target === null || e.ctrlKey || e.altKey) return
     e.preventDefault()
-    target = Math.max(0, Math.min(count - 1, target))
-    if (e.shiftKey) this.selectRange(this.anchor, target, false)
-    else {
-      this.selected.set(new Set([this.photos()[target].id]))
-      this.anchor = target
-    }
-    this.focus.set(target)
-    this.reveal(target)
+    this.focusAt(target, e.shiftKey)
   }
 
   protected onWheel(e: WheelEvent) {

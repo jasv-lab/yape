@@ -1,12 +1,15 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core'
 import { DomSanitizer } from '@angular/platform-browser'
 import {
+  ArrowLeft,
   ChevronDown,
   ChevronRight,
   Command,
+  Flag,
   Folder,
   FolderPlus,
   Images,
+  LayoutGrid,
   Layers,
   Loader,
   Minus,
@@ -18,6 +21,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Star,
+  Trash2,
   Sun,
   X,
 } from 'lucide'
@@ -26,9 +30,12 @@ type IconNode = [tag: string, attrs: Record<string, string | number | undefined>
 
 /** Static map: only the icons we use end up in the bundle. */
 const ICONS = {
+  back: ArrowLeft,
   'chevron-down': ChevronDown,
   'chevron-right': ChevronRight,
   command: Command,
+  flag: Flag,
+  grid: LayoutGrid,
   folder: Folder,
   'folder-plus': FolderPlus,
   photos: Images,
@@ -44,6 +51,7 @@ const ICONS = {
   ai: Sparkles,
   star: Star,
   sun: Sun,
+  trash: Trash2,
   x: X,
 } satisfies Record<string, IconNode>
 

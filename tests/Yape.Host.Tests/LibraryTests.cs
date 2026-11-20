@@ -17,7 +17,7 @@ public sealed class LibraryTests : IDisposable
         _store = new LibraryStore(catalog);
         var events = new Events(NullLogger<Events>.Instance);
         var thumbs = new Thumbnails(_store, events, NullLogger<Thumbnails>.Instance, _data.File("cache"));
-        _scanner = new Scanner(catalog, _store, events, thumbs, NullLogger<Scanner>.Instance);
+        _scanner = new Scanner(catalog, _store, events, thumbs, new Yape.Host.Culling.Analyzer(catalog, events, NullLogger<Yape.Host.Culling.Analyzer>.Instance), NullLogger<Scanner>.Instance);
     }
 
     public void Dispose()

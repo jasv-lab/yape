@@ -23,7 +23,14 @@ public sealed record Photo(
     string? Exposure,
     double? Aperture,
     double? FocalLength,
-    string Fingerprint);
+    string Fingerprint,
+    int Rating,
+    int Flag,
+    string? Label,
+    double? Sharpness,
+    double? ClipHigh,
+    double? ClipLow,
+    string? DHash);
 
 /// <summary>Folders and photos in the catalog. Never touches the files themselves.</summary>
 public sealed class LibraryStore(Catalog catalog)
@@ -110,11 +117,15 @@ public sealed class LibraryStore(Catalog catalog)
         using var c = catalog.Open();
         using var cmd = c.Command($"""
             SELECT id, folder_id, rel_path, format, width, height, taken_at, camera, lens, iso, exposure,
-                   aperture, focal_length, fingerprint
+                   aperture, focal_length, fingerprint, rating, flag, label,
+                   CASE WHEN analyzed = fingerprint || ':' || $v THEN sharpness END,
+                   CASE WHEN analyzed = fingerprint || ':' || $v THEN clip_high END,
+                   CASE WHEN analyzed = fingerprint || ':' || $v THEN clip_low END,
+                   CASE WHEN analyzed = fingerprint || ':' || $v THEN dhash END
             FROM photos
             WHERE missing = 0 {(folderId is null ? "" : "AND folder_id = $folder")}
             ORDER BY coalesce(taken_at, '9999'), rel_path COLLATE NOCASE
-            """, null, ("$folder", folderId));
+            """, null, ("$folder", folderId), ("$v", Culling.Analyzer.Version));
         using var r = cmd.ExecuteReader();
         var list = new List<Photo>();
         while (r.Read())
@@ -126,7 +137,8 @@ public sealed class LibraryStore(Catalog catalog)
                 slash < 0 ? "" : rel[..slash], slash < 0 ? rel : rel[(slash + 1)..],
                 r.GetString(3), r.GetIntOrNull(4), r.GetIntOrNull(5), r.GetStringOrNull(6), r.GetStringOrNull(7),
                 r.GetStringOrNull(8), r.GetIntOrNull(9), r.GetStringOrNull(10), r.GetDoubleOrNull(11),
-                r.GetDoubleOrNull(12), r.GetString(13)));
+                r.GetDoubleOrNull(12), r.GetString(13), r.GetInt32(14), r.GetInt32(15), r.GetStringOrNull(16),
+                r.GetDoubleOrNull(17), r.GetDoubleOrNull(18), r.GetDoubleOrNull(19), r.GetStringOrNull(20)));
         }
         return list;
     }

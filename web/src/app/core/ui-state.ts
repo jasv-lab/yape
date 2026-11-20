@@ -9,6 +9,17 @@ export interface LibraryView {
   dir: string
 }
 
+/** The chip filter bar (docs/ui.md §2). */
+export interface Filters {
+  flag: 'all' | 'picked' | 'unflagged' | 'rejected' | 'notRejected'
+  /** At least this many stars; 0 = any. */
+  minRating: number
+  label: string | null
+  hint: 'soft' | 'clipped' | 'dark' | null
+}
+
+export const NO_FILTERS: Filters = { flag: 'all', minRating: 0, label: null, hint: null }
+
 export interface UiStateData {
   theme: 'dark' | 'light'
   sidebar: boolean
@@ -17,6 +28,11 @@ export interface UiStateData {
   thumbSize: number
   /** Sidebar tree nodes that are expanded: `${folderId}:${dir}`. */
   expanded: string[]
+  filters: Filters
+  /** After a flag or rating, go to the next photo. */
+  autoAdvance: boolean
+  /** Photo view: the filmstrip under the photo. */
+  filmstrip: boolean
 }
 
 const DEFAULTS: UiStateData = {
@@ -25,6 +41,9 @@ const DEFAULTS: UiStateData = {
   view: { folderId: null, dir: '' },
   thumbSize: 180,
   expanded: [],
+  filters: NO_FILTERS,
+  autoAdvance: true,
+  filmstrip: true,
 }
 
 /**

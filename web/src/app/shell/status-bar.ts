@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core'
+import { UiState } from '../core/ui-state'
 import { Updates } from '../core/updates'
 import { Library } from '../library/library'
 
@@ -16,8 +17,17 @@ import { Library } from '../library/library'
   template: `
     @if (library.folders().length) {
       <span>{{ library.visible().length.toLocaleString() }} photos</span>
+      @if (library.shown().length !== library.visible().length) {
+        <span>{{ library.shown().length.toLocaleString() }} shown</span>
+      }
       @if (selected() > 1) {
         <span>{{ selected().toLocaleString() }} selected</span>
+      }
+      @if (counts().picked) {
+        <span>{{ counts().picked }} picked</span>
+      }
+      @if (counts().rejected) {
+        <span>{{ counts().rejected }} rejected</span>
       }
     } @else {
       <span>No photos yet</span>
@@ -26,9 +36,23 @@ import { Library } from '../library/library'
     @if (scan(); as s) {
       <span>Scanning {{ s.name }} · {{ s.done.toLocaleString() }} / {{ s.total.toLocaleString() }}</span>
     }
+    @if (library.analysis(); as a) {
+      <span>Analyzing {{ a.done.toLocaleString() }} / {{ a.total.toLocaleString() }}</span>
+    }
     @if (library.thumbs(); as t) {
       <span>Thumbnails {{ t.done.toLocaleString() }} / {{ t.total.toLocaleString() }}</span>
     }
+    <button
+      class="hover:text-fg"
+      [class.text-faint]="!ui.state().autoAdvance"
+      [title]="
+        'After a flag or rating, go to the next photo · click to turn ' +
+        (ui.state().autoAdvance ? 'off' : 'on')
+      "
+      (click)="ui.update({ autoAdvance: !ui.state().autoAdvance })"
+    >
+      Auto-advance {{ ui.state().autoAdvance ? 'on' : 'off' }}
+    </button>
     @if (updates.status(); as s) {
       @if (s.state === 'downloading') {
         <span>Downloading {{ s.available }} · {{ s.progress }}%</span>
@@ -45,8 +69,19 @@ import { Library } from '../library/library'
 export class StatusBar {
   protected readonly updates = inject(Updates)
   protected readonly library = inject(Library)
+  protected readonly ui = inject(UiState)
 
   readonly selected = input(0)
+
+  protected readonly counts = computed(() => {
+    let picked = 0
+    let rejected = 0
+    for (const p of this.library.visible()) {
+      if (p.flag > 0) picked++
+      else if (p.flag < 0) rejected++
+    }
+    return { picked, rejected }
+  })
 
   protected readonly scan = computed(() => {
     const f = this.library.scanning()[0]

@@ -62,6 +62,17 @@ public sealed class Catalog
             );
             CREATE INDEX photos_fingerprint ON photos (fingerprint);
             """,
+            // Culling: your marks, and what the analyzer measured (for hints and bursts).
+            """
+            ALTER TABLE photos ADD COLUMN rating    INTEGER NOT NULL DEFAULT 0;  -- 0–5 stars
+            ALTER TABLE photos ADD COLUMN flag      INTEGER NOT NULL DEFAULT 0;  -- 1 pick, -1 reject, 0 none
+            ALTER TABLE photos ADD COLUMN label     TEXT;                        -- Red | Yellow | Green | Blue | Purple
+            ALTER TABLE photos ADD COLUMN sharpness REAL;                        -- Laplacian variance at 1024 px
+            ALTER TABLE photos ADD COLUMN clip_high REAL;                        -- share of pixels blown to white
+            ALTER TABLE photos ADD COLUMN clip_low  REAL;                        -- share of pixels with luminance ≤ 5
+            ALTER TABLE photos ADD COLUMN dhash     TEXT;                        -- 64-bit difference hash, hex
+            ALTER TABLE photos ADD COLUMN analyzed  TEXT;                        -- '<fingerprint>:<Analyzer.Version>' measured
+            """,
         ];
         for (var v = version; v < steps.Length; v++)
         {

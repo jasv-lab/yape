@@ -2,6 +2,7 @@ using System.Globalization;
 using MetadataExtractor;
 using MetadataExtractor.Formats.Exif;
 using MetadataExtractor.Formats.Jpeg;
+using MetadataExtractor.Formats.Xmp;
 using Directory = MetadataExtractor.Directory;
 
 namespace Yape.Host.Library;
@@ -17,7 +18,9 @@ public sealed record PhotoMetadata(
     int? Iso,
     string? Exposure,
     double? Aperture,
-    double? FocalLength)
+    double? FocalLength,
+    int? XmpRating = null,
+    string? XmpLabel = null)
 {
     public static readonly PhotoMetadata Empty = new(null, null, null, null, null, null, null, null, null, null);
 
@@ -66,6 +69,21 @@ public sealed record PhotoMetadata(
                 : $"1/{Math.Round(1 / seconds):0}";
         }
 
+        // Marks another tool wrote into the file itself (Lightroom does for JPEGs): seed ours from them.
+        int? xmpRating = null;
+        string? xmpLabel = null;
+        if (dirs.OfType<XmpDirectory>().FirstOrDefault()?.XmpMeta is { } xmp)
+        {
+            try
+            {
+                if (int.TryParse(xmp.GetPropertyString("http://ns.adobe.com/xap/1.0/", "Rating"), out var rating)) xmpRating = rating;
+                xmpLabel = xmp.GetPropertyString("http://ns.adobe.com/xap/1.0/", "Label");
+            }
+            catch (XmpCore.XmpException)
+            {
+            }
+        }
+
         return new PhotoMetadata(
             width,
             height,
@@ -76,7 +94,9 @@ public sealed record PhotoMetadata(
             Int(sub, ExifDirectoryBase.TagIsoEquivalent),
             exposure,
             Ratio(sub, ExifDirectoryBase.TagFNumber),
-            Ratio(sub, ExifDirectoryBase.TagFocalLength));
+            Ratio(sub, ExifDirectoryBase.TagFocalLength),
+            xmpRating,
+            xmpLabel);
     }
 
     /// <summary>"Canon" + "Canon EOS R6" → "Canon EOS R6"; "NIKON CORPORATION" + "NIKON Z 6" → "NIKON Z 6".</summary>

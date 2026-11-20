@@ -15,7 +15,7 @@ public sealed record ScanProgress(long FolderId, int Done, int Total);
 /// later, its ratings and edits): it's matched by fingerprint. A file that's gone is marked missing,
 /// not deleted, so it can still be matched when it turns up somewhere else.
 /// </summary>
-public sealed class Scanner(Catalog catalog, LibraryStore store, Events events, Thumbnails thumbnails, ILogger<Scanner> log)
+public sealed class Scanner(Catalog catalog, LibraryStore store, Events events, Thumbnails thumbnails, Culling.Analyzer analyzer, ILogger<Scanner> log)
     : BackgroundService
 {
     public static readonly string[] Extensions = [".jpg", ".jpeg", ".jpe", ".tif", ".tiff"];
@@ -142,7 +142,8 @@ public sealed class Scanner(Catalog catalog, LibraryStore store, Events events, 
             }
             else
             {
-                Insert(c, tx, folderId, f, d);
+                var newId = Insert(c, tx, folderId, f, d);
+                Culling.MarksStore.Seed(c, tx, newId, f.Full, d.Meta);
             }
             Step();
         }
@@ -157,6 +158,7 @@ public sealed class Scanner(Catalog catalog, LibraryStore store, Events events, 
         log.LogInformation("Scanned {Path}: {Files} files, {New} new or moved, {Gone} gone", folder.Path, files.Count, fresh.Count, gone.Count);
         events.Publish(new { type = "photos", folderId });
         thumbnails.Prefetch(store.Photos(folderId));
+        analyzer.Kick();
     }
 
     static IEnumerable<FileOnDisk> Enumerate(string root)
@@ -218,12 +220,16 @@ public sealed class Scanner(Catalog catalog, LibraryStore store, Events events, 
         return null;
     }
 
-    static void Insert(SqliteConnection c, SqliteTransaction tx, long folderId, FileOnDisk f, Described d) =>
-        Exec(c, tx, """
+    static long Insert(SqliteConnection c, SqliteTransaction tx, long folderId, FileOnDisk f, Described d)
+    {
+        using var cmd = c.Command("""
             INSERT INTO photos (folder_id, rel_path, size, mtime, fingerprint, format, width, height, orientation,
                                 taken_at, camera, lens, iso, exposure, aperture, focal_length)
             VALUES ($f, $rel, $size, $mtime, $fp, $format, $w, $h, $o, $taken, $camera, $lens, $iso, $exp, $ap, $fl)
-            """, Params(folderId, f, d));
+            RETURNING id
+            """, tx, Params(folderId, f, d));
+        return (long)cmd.ExecuteScalar()!;
+    }
 
     static void Update(SqliteConnection c, SqliteTransaction tx, long id, long folderId, FileOnDisk f, Described d) =>
         Exec(c, tx, """
