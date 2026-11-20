@@ -114,7 +114,8 @@ export class LibraryActions {
       .subscribe({ error: (e) => this.notices.show(errorText(e), 'error') })
   }
 
-  private resize(step: 1 | -1) {
+  /** One step along THUMB_SIZES: Ctrl+wheel in the grid, the - / = keys. */
+  resize(step: 1 | -1) {
     const size = this.ui.state().thumbSize
     const i = THUMB_SIZES.findIndex((s) => s >= size)
     const next =

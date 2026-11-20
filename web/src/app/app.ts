@@ -84,18 +84,13 @@ import { NoticesHost } from './ui/notices'
               step="1"
               [value]="sizeIndex()"
               (input)="setSize($any($event.target).valueAsNumber)"
-              [title]="
-                'Thumbnail size · ' +
-                commands.tooltip('view.thumbsSmaller') +
-                ' / ' +
-                commands.tooltip('view.thumbsLarger')
-              "
+              title="Thumbnail size · Ctrl+scroll over the photos, or - and ="
               aria-label="Thumbnail size"
             />
             <y-icon name="plus" [size]="12" class="text-faint" />
           </div>
           @if (library.visible().length) {
-            <y-photo-grid [photos]="library.visible()" [size]="thumbSize()" />
+            <y-photo-grid [photos]="library.visible()" [size]="thumbSize()" (zoom)="actions.resize($event)" />
           } @else {
             <p class="m-auto text-[12.5px] text-muted">{{ emptyText() }}</p>
           }

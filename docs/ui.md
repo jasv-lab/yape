@@ -43,7 +43,8 @@ apps aren't on Mobbin, so culling is designed from first principles). Reference 
 - **Chip bar** above the grid (Air's pattern): Flag, Stars, Label, Tag, Edited, Date, Camera; each chip opens a
   small popover; active chips show their value with ×. **Save filter** turns the current chips into a smart
   filter. Thumbnail size slider at the right. No filter sidebar.
-- **Grid:** our own virtualized grid (like yadbc's results grid), square cells, the photo letterboxed on neutral
+- **Grid:** our own virtualized grid (like yadbc's results grid), square cells; Ctrl+scroll (or a trackpad
+  pinch) and the slider change their size, keeping the photo under the cursor in place; the photo letterboxed on neutral
   gray. Overlays only on hover or when set: stars, flag, color label dot, stack count, quality badge (soft /
   clipped), edited mark, "Claude touched this" dot that fades after a while.
 

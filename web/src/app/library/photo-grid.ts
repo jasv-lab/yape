@@ -1,5 +1,6 @@
 import {
   afterNextRender,
+  afterRenderEffect,
   ChangeDetectionStrategy,
   Component,
   computed,
@@ -18,11 +19,14 @@ import { Library, Photo } from './library'
 const GAP = 4
 /** Rows rendered above and below the visible ones, so a quick scroll doesn't show empty cells. */
 const OVERSCAN = 3
+/** Wheel distance per size step: one mouse-wheel notch (~100), or a short trackpad pinch. */
+const WHEEL_STEP = 40
 
 /**
  * The library grid (docs/ui.md §2): virtualized — only the rows on screen (plus a few) exist in the DOM,
  * so a folder of 20,000 photos scrolls like one of 20. Square cells, each photo letterboxed on the neutral
  * canvas. Selection: click, Ctrl+click toggles, Shift+click / Shift+arrows extend; Ctrl+A all; Esc none.
+ * Ctrl+wheel (or a trackpad pinch) changes the thumbnail size, keeping the photo under the cursor in place.
  */
 @Component({
   selector: 'y-photo-grid',
@@ -34,6 +38,7 @@ const OVERSCAN = 3
     '[attr.aria-rowcount]': 'rowCount()',
     '(scroll)': 'scrollTop.set($any($event.target).scrollTop)',
     '(keydown)': 'onKey($event)',
+    '(wheel)': 'onWheel($event)',
   },
   template: `
     <div class="relative" [style.height.px]="totalHeight()">
@@ -102,6 +107,8 @@ export class PhotoGrid {
   /** Requested cell size in CSS px; the real one stretches a little so the row fills the width. */
   readonly size = input(180)
   readonly open = output<Photo>()
+  /** Ctrl+wheel: one step larger (1) or smaller (-1). The parent owns the size. */
+  readonly zoom = output<1 | -1>()
 
   protected readonly scrollTop = signal(0)
   private readonly width = signal(0)
@@ -110,6 +117,9 @@ export class PhotoGrid {
   readonly selected = signal(new Set<number>())
   readonly focus = signal(0)
   private anchor = 0
+  private wheel = 0
+  /** The photo that was under the cursor when the size changed, and where (px from the grid's top). */
+  private zoomAnchor: { index: number; y: number } | null = null
 
   protected readonly layout = computed(() => {
     const w = Math.max(0, this.width() - GAP * 2)
@@ -151,6 +161,17 @@ export class PhotoGrid {
       observer.observe(el)
     })
     inject(DestroyRef).onDestroy(() => observer.disconnect())
+
+    // After a resize from Ctrl+wheel: scroll so the photo that was under the cursor still is. After render,
+    // so the grid already has its new height (scrollTop would be clamped to the old one).
+    afterRenderEffect(() => {
+      const { cols, row } = this.layout()
+      const anchor = this.zoomAnchor
+      if (!anchor) return
+      this.zoomAnchor = null
+      const el = this.host.nativeElement
+      el.scrollTop = Math.max(0, GAP + Math.floor(anchor.index / cols) * row + row / 2 - anchor.y)
+    })
 
     // A different set of photos (another folder): start at the top with nothing selected.
     effect(() => {
@@ -220,6 +241,24 @@ export class PhotoGrid {
     }
     this.focus.set(target)
     this.reveal(target)
+  }
+
+  protected onWheel(e: WheelEvent) {
+    // Ctrl+wheel would zoom the whole page (WebView2 / Chromium); here it sizes the thumbnails instead.
+    if (!e.ctrlKey && !e.metaKey) return
+    e.preventDefault()
+    this.wheel += e.deltaY
+    if (Math.abs(this.wheel) < WHEEL_STEP) return
+    const step = this.wheel < 0 ? 1 : -1 // wheel up / pinch out: larger
+    this.wheel = 0
+    const el = this.host.nativeElement
+    const rect = el.getBoundingClientRect()
+    const { cols, cell, row } = this.layout()
+    const y = e.clientY - rect.top
+    const r = Math.max(0, Math.floor((el.scrollTop + y - GAP) / row))
+    const c = Math.min(cols - 1, Math.max(0, Math.floor((e.clientX - rect.left - GAP) / (cell + GAP))))
+    this.zoomAnchor = { index: Math.min(this.photos().length - 1, r * cols + c), y }
+    this.zoom.emit(step)
   }
 
   private selectRange(from: number, to: number, add: boolean) {
