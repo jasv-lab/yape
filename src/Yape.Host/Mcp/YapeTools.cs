@@ -326,12 +326,19 @@ public sealed class YapeTools(
         "neutral. Settings: exposure (EV, -5..5), contrast, highlights, shadows, whites, blacks, temp (warmer +), tint (magenta +), " +
         "vibrance, saturation, clarity, vignette (darker corners -) all -100..100; sharpening, grain 0..100; look (a look id from " +
         "list_looks, or null for none), lookAmount (0..100, default 100); rotate (quarter turns clockwise 0-3), angle (straighten, " +
-        "degrees clockwise, -45..45), crop ({x, y, w, h} as fractions of the turned frame; with an angle keep it inside the turned photo).";
+        "degrees clockwise, -45..45), crop ({x, y, w, h} as fractions of the turned frame; with an angle keep it inside the turned photo). " +
+        "masks: local adjustments, a list that replaces the current one (read it with get_recipe first; [] or null removes all), " +
+        "at most 16. Each: {kind: \"radial\", cx, cy (center), rx, ry (radii as fractions of the frame's width and height), " +
+        "rotation (degrees), feather (0..100, default 50), invert (true = affect the outside)} or {kind: \"linear\", x1, y1 " +
+        "(full effect on this side), x2, y2 (fades to none here)}; coordinates are fractions (0..1) of the frame before the crop; " +
+        "optional name; plus any of exposure, contrast, highlights, shadows, whites, blacks, temp, tint, vibrance, saturation, " +
+        "added to the global settings inside the mask. E.g. darken a sky: {kind: \"linear\", x1: 0.5, y1: 0, x2: 0.5, y2: 0.45, " +
+        "exposure: -0.6}; light a face: {kind: \"radial\", cx: 0.5, cy: 0.4, rx: 0.12, ry: 0.18, exposure: 0.4}.";
 
     static readonly HashSet<string> Settable =
     [
         "exposure", "contrast", "highlights", "shadows", "whites", "blacks", "temp", "tint", "vibrance", "saturation",
-        "clarity", "sharpening", "vignette", "grain", "look", "lookAmount", "rotate", "angle", "crop",
+        "clarity", "sharpening", "vignette", "grain", "look", "lookAmount", "rotate", "angle", "crop", "masks",
     ];
 
     /// <summary>Applies a JSON object of changes to a recipe (snake_case accepted), validating keys and the look.</summary>
@@ -348,6 +355,7 @@ public sealed class YapeTools(
             if (!Settable.Contains(key))
                 throw new McpException($"Unknown setting '{p.Name}'. Settable: {string.Join(", ", Settable)}.");
             if (p.Value.ValueKind == JsonValueKind.Null) node.Remove(key);
+            else if (key == "masks") node[key] = Masks(p.Value);
             else node[key] = JsonNode.Parse(p.Value.GetRawText());
         }
         Recipe? recipe;
@@ -365,6 +373,34 @@ public sealed class YapeTools(
         return recipe;
     }
 
+    static readonly HashSet<string> MaskKeys =
+        ["kind", "name", "x1", "y1", "x2", "y2", "cx", "cy", "rx", "ry", "rotation", "feather", "invert", .. Mask.Sliders];
+
+    /// <summary>The masks list, checked: a list of objects, known kinds, known keys (snake_case accepted).</summary>
+    static JsonArray Masks(JsonElement masks)
+    {
+        if (masks.ValueKind != JsonValueKind.Array) throw new McpException("masks must be a list (or null to remove them).");
+        var list = new JsonArray();
+        foreach (var m in masks.EnumerateArray())
+        {
+            if (m.ValueKind != JsonValueKind.Object) throw new McpException("Each mask must be an object.");
+            var mask = new JsonObject();
+            foreach (var p in m.EnumerateObject())
+            {
+                var key = CamelCase(p.Name);
+                if (!MaskKeys.Contains(key))
+                    throw new McpException($"Unknown mask setting '{p.Name}'. Mask settings: {string.Join(", ", MaskKeys)}.");
+                mask[key] = JsonNode.Parse(p.Value.GetRawText());
+            }
+            var kind = mask["kind"]?.GetValueKind() == JsonValueKind.String ? mask["kind"]!.GetValue<string>().Trim().ToLowerInvariant() : null;
+            if (kind is not (Mask.Linear or Mask.Radial))
+                throw new McpException("Each mask needs kind \"linear\" or \"radial\".");
+            mask["kind"] = kind;
+            list.Add(mask);
+        }
+        return list;
+    }
+
     static string CamelCase(string name)
     {
         if (!name.Contains('_')) return char.ToLowerInvariant(name[0]) + name[1..];
@@ -379,6 +415,7 @@ public sealed class YapeTools(
                 JsonValueKind.Number => $"{p.Name} {p.Value.GetDouble().ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}",
                 JsonValueKind.String => $"{p.Name} {p.Value.GetString()}",
                 JsonValueKind.Null => $"{p.Name} reset",
+                JsonValueKind.Array => p.Value.GetArrayLength() is var n and > 0 ? $"{n} {(n == 1 ? "mask" : "masks")}" : "masks removed",
                 _ => p.Name,
             }))
             : "";

@@ -74,9 +74,11 @@ public static class Renderer
 
         var (w, h) = (src.Width, src.Height);
         var lut = ColorLut.Build(recipe);
+        var masks = recipe.Masks?.Where(m => m.HasEffect)
+            .Select(m => new MaskField(m, ColorLut.Build(m.Over(recipe)), w, h, recipe.Crop)).ToArray();
         Mark("lut-build");
         var dst = GC.AllocateUninitializedArray<ushort>(src.Data.Length);
-        ColorPass(src.Data, dst, w, h, lut, recipe.Vignette / 100 * 0.6);
+        ColorPass(src.Data, dst, w, h, lut, recipe.Vignette / 100 * 0.6, masks);
         Mark("color");
         var px = new Pixels(dst, w, h);
         if (recipe.Clarity != 0 || recipe.Sharpening > 0)
@@ -156,10 +158,84 @@ public static class Renderer
     }
 
     /// <summary>
-    /// The LUT, and the vignette as a multiply by 1 + k·r² (r² from the center, 1 at the corners): negative k
-    /// darkens the edges, ±60 % at the corners at the slider's ends. Row-parallel.
+    /// A mask laid over a render of w×h px (docs/design.md §6, *Local adjustments*): its strength at each pixel,
+    /// and the LUT of the recipe with its sliders added. Mask coordinates are fractions of the frame before the
+    /// crop, so pixels are mapped back through the crop rectangle first; distances are in frame pixels, so a
+    /// circle stays round in a wide photo.
     /// </summary>
-    static void ColorPass(ushort[] src, ushort[] dst, int w, int h, ColorLut lut, double vignette)
+    public sealed class MaskField
+    {
+        public readonly ColorLut Lut;
+        readonly bool _linear, _invert;
+        // Linear: t = t0 + tx·x + ty·y, 0 at the start line, 1 at the end line.
+        readonly double _t0, _tx, _ty;
+        // Radial: frame-px center, axes (unit vectors over the radii), the solid core's radius (1 = hard edge).
+        readonly double _cx, _cy, _ux, _uy, _vx, _vy, _inner;
+        readonly double _ox, _oy;
+
+        public MaskField(Mask m, ColorLut lut, int w, int h, CropRect? crop)
+        {
+            Lut = lut;
+            var c = crop ?? new CropRect(0, 0, 1, 1);
+            var fw = w / c.W;
+            var fh = h / c.H;
+            // Pixel (x, y) of the render, at its center, in frame px.
+            _ox = c.X * fw + 0.5;
+            _oy = c.Y * fh + 0.5;
+            _linear = m.Kind == Mask.Linear;
+            _invert = m.Invert;
+            if (_linear)
+            {
+                double x1 = m.X1 * fw, y1 = m.Y1 * fh, dx = m.X2 * fw - x1, dy = m.Y2 * fh - y1;
+                var len2 = Math.Max(dx * dx + dy * dy, 1e-9);
+                _tx = dx / len2;
+                _ty = dy / len2;
+                _t0 = -(x1 * dx + y1 * dy) / len2;
+            }
+            else
+            {
+                _cx = m.Cx * fw;
+                _cy = m.Cy * fh;
+                var a = m.Rotation * Math.PI / 180;
+                double rx = Math.Max(m.Rx * fw, 0.5), ry = Math.Max(m.Ry * fh, 0.5);
+                _ux = Math.Cos(a) / rx;
+                _uy = Math.Sin(a) / rx;
+                _vx = -Math.Sin(a) / ry;
+                _vy = Math.Cos(a) / ry;
+                // A little softness even at 0 %, so the edge doesn't alias.
+                _inner = 1 - Math.Clamp((m.Feather ?? 50) / 100, 0.02, 1);
+            }
+        }
+
+        /// <summary>0…1 at pixel (x, y) of the render.</summary>
+        public float At(int x, int y)
+        {
+            double fx = _ox + x, fy = _oy + y, a;
+            if (_linear)
+                a = 1 - Smooth(_t0 + _tx * fx + _ty * fy);
+            else
+            {
+                double dx = fx - _cx, dy = fy - _cy;
+                double u = dx * _ux + dy * _uy, v = dx * _vx + dy * _vy;
+                var r = Math.Sqrt(u * u + v * v);
+                a = r <= _inner ? 1 : 1 - Smooth((r - _inner) / (1 - _inner));
+            }
+            return (float)(_invert ? 1 - a : a);
+        }
+
+        static double Smooth(double t)
+        {
+            t = Math.Clamp(t, 0, 1);
+            return t * t * (3 - 2 * t);
+        }
+    }
+
+    /// <summary>
+    /// The LUT, the masks (each adds α·(its LUT − the global LUT), so overlapping masks add up), and the
+    /// vignette as a multiply by 1 + k·r² (r² from the center, 1 at the corners): negative k darkens the edges,
+    /// ±60 % at the corners at the slider's ends. Row-parallel.
+    /// </summary>
+    static void ColorPass(ushort[] src, ushort[] dst, int w, int h, ColorLut lut, double vignette, MaskField[]? masks = null)
     {
         var dx2 = new float[w];
         for (var x = 0; x < w; x++)
@@ -177,6 +253,22 @@ public static class Renderer
             {
                 var i = row + x * 3;
                 lut.Lookup(src[i], src[i + 1], src[i + 2], out var r, out var g, out var b);
+                if (masks is { Length: > 0 })
+                {
+                    float sr = r, sg = g, sb = b;
+                    foreach (var mask in masks)
+                    {
+                        var a = mask.At(x, y);
+                        if (a < 1f / 512) continue;
+                        mask.Lut.Lookup(src[i], src[i + 1], src[i + 2], out var mr, out var mg, out var mb);
+                        sr += a * (mr - r);
+                        sg += a * (mg - g);
+                        sb += a * (mb - b);
+                    }
+                    r = (ushort)Math.Clamp((int)(sr + 0.5f), 0, 65535);
+                    g = (ushort)Math.Clamp((int)(sg + 0.5f), 0, 65535);
+                    b = (ushort)Math.Clamp((int)(sb + 0.5f), 0, 65535);
+                }
                 if (k != 0)
                 {
                     var m = 1 + k * (dx2[x] + dy2) / 2;

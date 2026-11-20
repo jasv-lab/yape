@@ -198,7 +198,18 @@ Keys and views: [ui.md §3](ui.md). What's behind them:
   recipe as ordinary values.
 - **100 % zoom** of an edited photo renders it once at full size (cached, like a TIFF's full view).
 
-### Local adjustments (planned)
+### Local adjustments
+**Built (v1): linear and radial masks.** `Mask` in `Develop/Recipe.cs` (kind, geometry, feather, invert, the ten
+Light and Color sliders); `Recipe.Masks` (≤ 16, null when none). Recipe equality is by canonical JSON now
+(records compare arrays by reference). `Renderer.MaskField` evaluates a mask per pixel: render px → pre-crop
+frame px through the crop rectangle; linear = smoothstep along the start→end vector; radial = smoothstep from
+the feathered core (≥ 2 % soft, so no aliasing) to the ellipse. Each mask with an effect compiles a LUT of
+`Mask.Over(recipe)` (global + its sliders) and the color pass adds `α·(LUTₖ − LUT₀)` — overlapping masks add
+up; one extra lookup per mask where α > 1/512 (≈ 12 ms for a 1024 px preview with one mask). The UI mirrors the
+α math (`maskAlpha`) for its tint. MCP: `masks` in `edit_photos` / `render_preview` replaces the list, with kind
+and keys validated.
+
+The plan, of which the rest is still to come:
 - **In the recipe**, like everything else: a list of `{ mask, adjustments }`, where adjustments is the same
   partial recipe as the global one (exposure, tone, WB, color, clarity, sharpening — not geometry or grain). No
   pixels stored: masks are parameters or vector strokes, resolution-independent, so preview and export agree.
@@ -382,6 +393,6 @@ logos, no claim of accuracy.
 4. Develop: recipe model, renderer + LUT compile, basic sliders, histogram, export.
 5. MCP: read + cull tools and contact sheets; then develop/export tools.
 6. Profiles & film sims, presets, Auto.
-7. Local adjustments: gradients, radial, brush, range masks; then AI subject/sky masks and background blur.
+7. Local adjustments: gradients and radial ✓; brush, range masks; then AI subject/sky masks and background blur.
 8. Stitching.
 9. Tags/collections, then CLIP search.

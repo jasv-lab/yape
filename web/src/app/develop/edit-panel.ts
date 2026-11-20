@@ -1,8 +1,17 @@
-import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core'
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  effect,
+  ElementRef,
+  inject,
+  untracked,
+  viewChild,
+} from '@angular/core'
 import { Commands } from '../core/commands'
 import { UiState } from '../core/ui-state'
 import { Icon } from '../ui/icon'
-import { Develop, Recipe, Section, SECTIONS } from './develop'
+import { Develop, FEATHER, Mask, MASK_SLIDERS, Recipe, Section, SECTIONS } from './develop'
 import { HistogramView } from './histogram'
 import { LookPicker } from './look-picker'
 import { Slider } from './slider'
@@ -16,6 +25,17 @@ import { Slider } from './slider'
   selector: 'y-edit-panel',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [Icon, Slider, HistogramView, LookPicker],
+  styles: `
+    .mask-row {
+      cursor: default;
+    }
+    .mask-row:hover {
+      background: var(--bg-hover);
+    }
+    .mask-row.on {
+      background: color-mix(in srgb, var(--accent) 16%, transparent);
+    }
+  `,
   host: { class: 'flex w-[300px] shrink-0 flex-col overflow-y-auto border-l border-line bg-bg pb-4' },
   template: `
     <y-histogram [data]="develop.preview()?.histogram ?? null" />
@@ -77,6 +97,107 @@ import { Slider } from './slider'
       </section>
     }
 
+    <section #masksSection class="border-t border-line">
+      <div class="flex h-8 items-center pr-2 pl-3">
+        <button class="flex flex-1 items-center gap-1.5 text-[12.5px] font-medium" (click)="toggle('masks')">
+          <y-icon
+            [name]="collapsed().has('masks') ? 'chevron-right' : 'chevron-down'"
+            [size]="13"
+            class="text-faint"
+          />
+          Masks
+          @if (masks().length) {
+            <span class="font-normal text-faint tabular-nums">{{ masks().length }}</span>
+          }
+        </button>
+        <button
+          class="icon-btn h-6 w-6"
+          [title]="commands.tooltip('develop.addGradient')"
+          (click)="add('linear')"
+        >
+          <y-icon name="gradient" [size]="13" />
+        </button>
+        <button
+          class="icon-btn h-6 w-6"
+          [title]="commands.tooltip('develop.addRadial')"
+          (click)="add('radial')"
+        >
+          <y-icon name="radial" [size]="13" />
+        </button>
+      </div>
+      @if (!collapsed().has('masks')) {
+        <div class="pb-2">
+          @for (m of masks(); track $index; let i = $index) {
+            <div
+              class="mask-row mx-2 flex h-7 items-center gap-1.5 rounded px-1.5 text-[12.5px]"
+              [class.on]="develop.selectedMask() === i"
+              (click)="select(i)"
+            >
+              <y-icon [name]="m.kind === 'linear' ? 'gradient' : 'radial'" [size]="13" class="text-muted" />
+              <span class="min-w-0 flex-1 truncate">{{ maskName(m, i) }}</span>
+              @if (develop.selectedMask() === i) {
+                <button
+                  class="icon-btn h-6 w-6"
+                  [class.text-fg]="develop.maskTint()"
+                  [title]="develop.maskTint() ? 'Hide the mask overlay' : 'Show the mask as a red overlay'"
+                  (click)="$event.stopPropagation(); develop.maskTint.set(!develop.maskTint())"
+                >
+                  <y-icon [name]="develop.maskTint() ? 'eye' : 'eye-off'" [size]="13" />
+                </button>
+                <button
+                  class="icon-btn h-6 w-6"
+                  title="Remove this mask"
+                  (click)="$event.stopPropagation(); develop.removeMask(i)"
+                >
+                  <y-icon name="trash" [size]="13" />
+                </button>
+              } @else if (effect(m)) {
+                <span class="truncate text-[11.5px] text-faint">{{ effect(m) }}</span>
+              }
+            </div>
+          } @empty {
+            <p class="px-3 py-1 text-[12px] leading-relaxed text-faint">
+              Adjust part of the photo: a gradient (M) for a sky or foreground, a radial (Shift+M) for a face
+              or a subject.
+            </p>
+          }
+
+          @if (develop.activeMask(); as m) {
+            @let i = develop.selectedMask()!;
+            <div class="mt-1.5 flex items-center gap-2 px-3 pb-1 text-[12px]">
+              <label class="flex items-center gap-1.5 text-muted">
+                <input
+                  type="checkbox"
+                  class="accent-[var(--accent)]"
+                  [checked]="!!m.invert"
+                  (change)="
+                    develop.updateMask(i, { invert: $any($event.target).checked }, 'set', 'Invert mask')
+                  "
+                />
+                Invert
+              </label>
+              <span class="flex-1"></span>
+              <span class="text-faint">Esc when done</span>
+            </div>
+            @if (m.kind === 'radial') {
+              <y-slider
+                [def]="feather"
+                [value]="m.feather ?? 50"
+                (changed)="develop.updateMask(i, { feather: $event.value }, $event.phase, 'Feather')"
+              />
+            }
+            @for (d of maskSliders; track d.key) {
+              <y-slider
+                [def]="d"
+                [value]="m[d.key] ?? 0"
+                (changed)="setMaskValue(i, d, $event.value, $event.phase)"
+              />
+            }
+          }
+        </div>
+      }
+    </section>
+
     <p class="mt-auto px-3 pt-4 text-[11px] leading-relaxed text-faint">
       Hold B for the original · Ctrl+Shift+C / V copy and paste edits · double-click a slider to reset it
     </p>
@@ -89,6 +210,59 @@ export class EditPanel {
 
   protected readonly sections = SECTIONS
   protected readonly collapsed = computed(() => new Set(this.ui.state().devCollapsed))
+  protected readonly masks = computed(() => this.develop.recipe().masks ?? [])
+  protected readonly maskSliders = MASK_SLIDERS
+  protected readonly feather = FEATHER
+  private readonly masksSection = viewChild.required<ElementRef<HTMLElement>>('masksSection')
+
+  constructor() {
+    // A mask picked (M, Shift+M, or Claude's): open the section and bring its sliders into view.
+    effect(() => {
+      if (this.develop.selectedMask() === null) return
+      untracked(() => {
+        if (this.collapsed().has('masks')) this.toggle('masks')
+        setTimeout(() =>
+          this.masksSection().nativeElement.scrollIntoView({ block: 'nearest', behavior: 'smooth' }),
+        )
+      })
+    })
+  }
+
+  protected add(kind: 'linear' | 'radial') {
+    this.commands.execute(kind === 'linear' ? 'develop.addGradient' : 'develop.addRadial')
+  }
+
+  protected setMaskValue(
+    i: number,
+    d: (typeof MASK_SLIDERS)[number],
+    value: number,
+    phase: 'start' | 'move' | 'end' | 'set',
+  ) {
+    this.develop.updateMask(i, { [d.key]: value }, phase, `${d.label} (mask)`)
+  }
+
+  protected select(i: number) {
+    this.develop.selectedMask.set(this.develop.selectedMask() === i ? null : i)
+  }
+
+  protected maskName(m: Mask, i: number) {
+    if (m.name) return m.name
+    const same = this.masks()
+      .slice(0, i + 1)
+      .filter((x) => x.kind === m.kind).length
+    return `${m.kind === 'linear' ? 'Gradient' : 'Radial'} ${same}${m.invert ? ' (inverted)' : ''}`
+  }
+
+  /** The sliders a mask moves, briefly ("Exposure −0.6, Temperature +20"). */
+  protected effect(m: Mask) {
+    const moved = MASK_SLIDERS.filter((d) => m[d.key])
+    if (!moved.length) return ''
+    const f = (d: (typeof MASK_SLIDERS)[number]) => {
+      const v = m[d.key]!
+      return `${d.label} ${v > 0 ? '+' : '−'}${Math.abs(v)}`
+    }
+    return moved.length > 2 ? `${f(moved[0])} +${moved.length - 1}` : moved.map(f).join(', ')
+  }
 
   protected touched(s: Section): boolean {
     const r = this.develop.recipe()

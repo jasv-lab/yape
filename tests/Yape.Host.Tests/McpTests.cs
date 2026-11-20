@@ -36,6 +36,10 @@ public sealed class McpTests : IDisposable
         Assert.Equal(0, merged.Grain);               // null resets
         Assert.Equal(new Recipe { Contrast = 10 }, YapeTools.Merge(current, J("""{"reset": true, "contrast": 10}""")));
         Assert.Equal(new CropRect(0.1, 0.1, 0.5, 0.5), YapeTools.Merge(Recipe.Neutral, J("""{"crop": {"x": 0.1, "y": 0.1, "w": 0.5, "h": 0.5}}""")).Crop);
+        var masked = YapeTools.Merge(current, J("""{"masks": [{"kind": "linear", "x1": 0.5, "y1": 0, "x2": 0.5, "y2": 0.45, "exposure": -0.6}]}"""));
+        Assert.Equal(-0.6, masked.Masks!.Single().Exposure);
+        Assert.Equal(Mask.Linear, masked.Masks!.Single().Kind);
+        Assert.Null(YapeTools.Merge(masked, J("""{"masks": null}""")).Masks);
     }
 
     [Fact]
@@ -45,6 +49,9 @@ public sealed class McpTests : IDisposable
         Assert.Contains("exposure", bad.Message);
         var look = Assert.Throws<McpException>(() => YapeTools.Merge(Recipe.Neutral, J("""{"look": "velvia"}""")));
         Assert.Contains("teal-orange", look.Message);
+        Assert.Throws<McpException>(() => YapeTools.Merge(Recipe.Neutral, J("""{"masks": [{"kind": "blob"}]}""")));
+        var key = Assert.Throws<McpException>(() => YapeTools.Merge(Recipe.Neutral, J("""{"masks": [{"kind": "radial", "brightness": 3}]}""")));
+        Assert.Contains("feather", key.Message);
         Assert.Equal(5, YapeTools.Merge(Recipe.Neutral, J("""{"exposure": 99}""")).Exposure); // clamped
     }
 

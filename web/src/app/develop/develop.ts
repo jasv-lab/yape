@@ -20,6 +20,93 @@ export type Recipe = Partial<Record<SliderKey, number>> & {
   angle?: number
   /** Fractions of the frame (after the turns and straightening). */
   crop?: Rect
+  /** Local adjustments, in order (Develop/Recipe.cs Mask). */
+  masks?: Mask[]
+}
+
+/** The sliders a mask has (the Light and Color ones). */
+export type MaskSliderKey = Extract<
+  SliderKey,
+  | 'exposure'
+  | 'contrast'
+  | 'highlights'
+  | 'shadows'
+  | 'whites'
+  | 'blacks'
+  | 'temp'
+  | 'tint'
+  | 'vibrance'
+  | 'saturation'
+>
+
+/**
+ * A local adjustment: where (a gradient or an ellipse, in fractions of the frame before the crop — the one
+ * `crop` is in) and what (its sliders, added to the global ones there).
+ */
+export type Mask = Partial<Record<MaskSliderKey, number>> & {
+  kind: 'linear' | 'radial'
+  name?: string
+  /** Linear: full effect on the (x1, y1) side, none from (x2, y2) on. */
+  x1?: number
+  y1?: number
+  x2?: number
+  y2?: number
+  /** Radial: center, radii as fractions of the frame's width (rx) and height (ry), turn in degrees. */
+  cx?: number
+  cy?: number
+  rx?: number
+  ry?: number
+  rotation?: number
+  /** Radial: 0–100, absent = 50. */
+  feather?: number
+  invert?: boolean
+}
+
+const GEOMETRY_KEYS = ['x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'rx', 'ry', 'rotation'] as const
+
+function cleanMask(m: Mask): Mask {
+  const out: Mask = { kind: m.kind === 'linear' ? 'linear' : 'radial' }
+  if (m.name) out.name = m.name
+  for (const k of GEOMETRY_KEYS) {
+    const v = m[k]
+    if (v) out[k] = Math.round(v * 1e4) / 1e4
+  }
+  if (out.kind === 'radial' && m.feather !== undefined && m.feather !== 50) out.feather = m.feather
+  if (m.invert) out.invert = true
+  for (const s of MASK_SLIDERS) if (m[s.key]) out[s.key] = m[s.key]
+  return out
+}
+
+/**
+ * The mask's strength (0–1) at a point, in px of the uncropped frame of fw×fh — Renderer.MaskField's math,
+ * for drawing the mask over the photo while you place it.
+ */
+export function maskAlpha(m: Mask, x: number, y: number, fw: number, fh: number): number {
+  const smooth = (t: number) => {
+    t = Math.min(1, Math.max(0, t))
+    return t * t * (3 - 2 * t)
+  }
+  let a: number
+  if (m.kind === 'linear') {
+    const x1 = (m.x1 ?? 0) * fw
+    const y1 = (m.y1 ?? 0) * fh
+    const dx = (m.x2 ?? 0) * fw - x1
+    const dy = (m.y2 ?? 0) * fh - y1
+    const len2 = Math.max(dx * dx + dy * dy, 1e-9)
+    a = 1 - smooth(((x - x1) * dx + (y - y1) * dy) / len2)
+  } else {
+    const t = ((m.rotation ?? 0) * Math.PI) / 180
+    const rx = Math.max((m.rx ?? 0.2) * fw, 0.5)
+    const ry = Math.max((m.ry ?? 0.2) * fh, 0.5)
+    const dx = x - (m.cx ?? 0.5) * fw
+    const dy = y - (m.cy ?? 0.5) * fh
+    const u = (dx * Math.cos(t) + dy * Math.sin(t)) / rx
+    const v = (-dx * Math.sin(t) + dy * Math.cos(t)) / ry
+    const r = Math.sqrt(u * u + v * v)
+    const inner = 1 - Math.min(1, Math.max(0.02, (m.feather ?? 50) / 100))
+    a = r <= inner ? 1 : 1 - smooth((r - inner) / (1 - inner))
+  }
+  return m.invert ? 1 - a : a
 }
 
 export interface Rect {
@@ -139,6 +226,19 @@ export const SECTIONS: Section[] = [
 
 export const ALL_SLIDERS = SECTIONS.flatMap((s) => s.sliders)
 
+/** A mask's sliders: Light and Color. */
+export const MASK_SLIDERS = SECTIONS.filter((s) => s.id === 'light' || s.id === 'color').flatMap(
+  (s) => s.sliders,
+) as (SliderDef & { key: MaskSliderKey })[]
+export const FEATHER: SliderDef = {
+  key: 'feather' as SliderKey,
+  label: 'Feather',
+  min: 0,
+  max: 100,
+  step: 1,
+  neutral: 50,
+}
+
 /** Without the zeros: what's stored and compared. */
 export const LOOK_AMOUNT: SliderDef = {
   key: 'lookAmount' as SliderKey,
@@ -159,6 +259,7 @@ export function clean(r: Recipe): Recipe {
   if (r.angle) out.angle = r.angle
   if (r.crop && !isFull(r.crop)) out.crop = r.crop
   for (const s of ALL_SLIDERS) if (r[s.key]) out[s.key] = r[s.key]
+  if (r.masks?.length) out.masks = r.masks.map(cleanMask)
   return out
 }
 
@@ -210,6 +311,15 @@ export class Develop {
   })
   /** Crop mode (R): the work in progress, or null. */
   readonly cropDraft = signal<CropDraft | null>(null)
+  /** The mask being worked on (its index): its handles show on the photo, its sliders in the panel. */
+  readonly selectedMask = signal<number | null>(null)
+  /** Show the selected mask as a red tint over the photo (while placing it, or asked for). */
+  readonly maskTint = signal(false)
+  /** The selected mask, if it still exists (an undo can take it away). */
+  readonly activeMask = computed(() => {
+    const i = this.selectedMask()
+    return i === null ? null : (this.recipe().masks?.[i] ?? null)
+  })
   /** The recipe for this photo has arrived (crop mode waits for it). */
   private readonly loaded = signal(false)
   private pendingCrop = false
@@ -302,6 +412,24 @@ export class Develop {
         run: () => this.replace({}, 'Reset'),
       },
       {
+        id: 'develop.addGradient',
+        label: 'Add a gradient mask (local adjustment)',
+        group: 'Develop',
+        icon: 'gradient',
+        shortcut: 'M',
+        when: () => this.photoId() !== null && !this.cropDraft(),
+        run: () => this.addMask('linear', this.frameAspect()),
+      },
+      {
+        id: 'develop.addRadial',
+        label: 'Add a radial mask (local adjustment)',
+        group: 'Develop',
+        icon: 'radial',
+        shortcut: 'Shift+M',
+        when: () => this.photoId() !== null && !this.cropDraft(),
+        run: () => this.addMask('radial', this.frameAspect()),
+      },
+      {
         id: 'develop.copy',
         label: 'Copy edits',
         group: 'Develop',
@@ -326,6 +454,7 @@ export class Develop {
     this.photoId.set(id)
     this.recipe.set({})
     this.cropDraft.set(null)
+    this.selectedMask.set(null)
     this.loaded.set(false)
     this.http.get<Recipe>(`/api/develop/${id}/recipe`).subscribe((r) => {
       if (this.photoId() !== id) return
@@ -372,6 +501,7 @@ export class Develop {
 
   close() {
     this.cropDraft.set(null)
+    this.selectedMask.set(null)
     this.pendingCrop = false
     this.photoId.set(null)
     const old = this.preview()
@@ -413,6 +543,63 @@ export class Develop {
       before,
       key === LOOK_AMOUNT.key ? 'Look amount' : ALL_SLIDERS.find((s) => s.key === key)!.label,
     )
+  }
+
+  /** Width / height of the open photo's frame (turned, before the crop): masks are drawn in it. */
+  frameAspect(): number {
+    const p = this.library.photos().find((x) => x.id === this.photoId())
+    const w = p?.width ?? 3
+    const h = p?.height ?? 2
+    return (this.recipe().rotate ?? 0) % 2 ? h / w : w / h
+  }
+
+  /** A new mask (M: a gradient from the top, Shift+M: an ellipse in the middle), selected. */
+  addMask(kind: 'linear' | 'radial', frameAspect: number) {
+    const masks = this.recipe().masks ?? []
+    if (masks.length >= 16) {
+      this.notices.show('16 masks is the most a photo can have.')
+      return
+    }
+    const mask: Mask =
+      kind === 'linear'
+        ? { kind, x1: 0.5, y1: 0, x2: 0.5, y2: 0.5 }
+        : // Round on screen: the radii are fractions of width and height.
+          { kind, cx: 0.5, cy: 0.5, rx: 0.2, ry: Math.min(0.2 * frameAspect, 0.45) }
+    this.replace(
+      { ...this.recipe(), masks: [...masks, mask] },
+      kind === 'linear' ? 'Add gradient' : 'Add radial',
+    )
+    this.selectedMask.set(masks.length)
+  }
+
+  removeMask(i: number) {
+    const masks = [...(this.recipe().masks ?? [])]
+    masks.splice(i, 1)
+    this.selectedMask.set(null)
+    this.replace({ ...this.recipe(), masks }, 'Remove mask')
+  }
+
+  /**
+   * Changes mask i — a slider, a handle on the photo, invert — with the same gesture phases as setValue: a
+   * whole drag is one undo step.
+   */
+  updateMask(i: number, patch: Partial<Mask>, phase: 'start' | 'move' | 'end' | 'set', label = 'Mask') {
+    if (phase === 'start') {
+      this.gestureBefore = this.recipe()
+      this.dragging.set(true)
+      return
+    }
+    const prior = this.recipe()
+    if (phase === 'move' && !this.gestureBefore) this.gestureBefore = prior
+    this.recipe.update((r) => ({
+      ...r,
+      masks: (r.masks ?? []).map((m, j) => (j === i ? { ...m, ...patch } : m)),
+    }))
+    if (phase === 'move') return
+    this.dragging.set(false)
+    const before = phase === 'set' ? prior : (this.gestureBefore ?? prior)
+    this.gestureBefore = null
+    this.commit(before, label)
   }
 
   /** Replaces the whole recipe (Auto, Reset, a section reset) as one undo step. */

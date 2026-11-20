@@ -148,6 +148,19 @@ out Lightroom's `\` for before/after.
 - **Copy / paste edits:** Ctrl+Shift+C copies the photo's whole recipe; Ctrl+Shift+V pastes it onto the grid's
   selection (or the photo in front), replacing theirs, as one undo step. (In dev mode with dev tools on,
   Ctrl+Shift+C is the inspector's; the shipped window has no dev tools.)
+- **Masks** (last section; local adjustments): **M** adds a gradient (from the top edge to the middle, for a
+  sky), **Shift+M** a radial (a circle in the middle, round on screen whatever the photo's shape); the + buttons
+  in the section header do the same. A new mask is selected: its handles show on the photo and its sliders
+  (Feather for a radial, then the Light and Color sliders, added to the global ones inside the mask) under the
+  list. On the photo:
+  - radial — drag the middle to move, the dot on its side and the one below to size it (Shift: round), the dot
+    on the stick above to turn it (Shift: 15° steps); the dashed inner ellipse is where the feather starts;
+  - gradient — full effect from the solid line, none past the dashed one; drag either line's dot, or the
+    middle dot to move both.
+  While you drag, a **red tint** shows where the mask works and how strongly; the eye on the selected row keeps
+  it on. **Invert** turns it inside out (darken everything but a subject). Rows show what a mask does
+  ("Exposure −0.6"); the trash removes one. **Esc** puts the mask down (handles go away) before anything else.
+  Each drag, slider or toggle is one undo step. Brush and range masks, AI masks: next.
 - **Edited** photos carry a small sliders pill in the grid, and their thumbnails show the edit.
 
 ## 5. Crop

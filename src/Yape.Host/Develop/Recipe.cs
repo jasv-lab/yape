@@ -14,6 +14,113 @@ namespace Yape.Host.Develop;
 /// <summary>A crop, as fractions (0…1) of the frame after rotation and straightening.</summary>
 public sealed record CropRect(double X, double Y, double W, double H);
 
+/// <summary>
+/// A local adjustment (docs/design.md §6, *Local adjustments*): where (a mask) and what (the color and tone
+/// sliders, added to the global ones there). Coordinates are fractions of the frame after rotation and
+/// straightening but before the crop — the frame `Crop` is expressed in — so re-cropping doesn't move a mask.
+/// </summary>
+public sealed record Mask
+{
+    public const string Linear = "linear", Radial = "radial";
+    public const int Max = 16;
+
+    public string Kind { get; init; } = Radial;
+    /// <summary>Optional name shown in the Masks list ("sky", "face").</summary>
+    public string? Name { get; init; }
+    /// <summary>Linear: full effect on the (X1, Y1) side, fading to none at (X2, Y2).</summary>
+    public double X1 { get; init; }
+    public double Y1 { get; init; }
+    public double X2 { get; init; }
+    public double Y2 { get; init; }
+    /// <summary>Radial: center, and radii as fractions of the frame's width (Rx) and height (Ry).</summary>
+    public double Cx { get; init; }
+    public double Cy { get; init; }
+    public double Rx { get; init; }
+    public double Ry { get; init; }
+    /// <summary>Radial: turn of the ellipse, degrees clockwise.</summary>
+    public double Rotation { get; init; }
+    /// <summary>Radial: 0 = a hard edge, 100 = fading from the center out. Null = 50.</summary>
+    public double? Feather { get; init; }
+    /// <summary>The effect applies outside instead (a vignette around a subject).</summary>
+    public bool Invert { get; init; }
+
+    public double Exposure { get; init; }
+    public double Contrast { get; init; }
+    public double Highlights { get; init; }
+    public double Shadows { get; init; }
+    public double Whites { get; init; }
+    public double Blacks { get; init; }
+    public double Temp { get; init; }
+    public double Tint { get; init; }
+    public double Vibrance { get; init; }
+    public double Saturation { get; init; }
+
+    /// <summary>The sliders a mask has (global names, so the UI and Claude use one vocabulary).</summary>
+    public static readonly string[] Sliders =
+        ["exposure", "contrast", "highlights", "shadows", "whites", "blacks", "temp", "tint", "vibrance", "saturation"];
+
+    [JsonIgnore]
+    public bool HasEffect => Exposure != 0 || Contrast != 0 || Highlights != 0 || Shadows != 0 || Whites != 0 ||
+                             Blacks != 0 || Temp != 0 || Tint != 0 || Vibrance != 0 || Saturation != 0;
+
+    /// <summary>The global recipe with this mask's sliders added on top: what the photo looks like where the mask is full.</summary>
+    public Recipe Over(Recipe global)
+    {
+        static double S(double a, double b) => Math.Clamp(a + b, -100, 100);
+        return global with
+        {
+            Masks = null,
+            Exposure = Math.Clamp(global.Exposure + Exposure, -5, 5),
+            Contrast = S(global.Contrast, Contrast),
+            Highlights = S(global.Highlights, Highlights),
+            Shadows = S(global.Shadows, Shadows),
+            Whites = S(global.Whites, Whites),
+            Blacks = S(global.Blacks, Blacks),
+            Temp = S(global.Temp, Temp),
+            Tint = S(global.Tint, Tint),
+            Vibrance = S(global.Vibrance, Vibrance),
+            Saturation = S(global.Saturation, Saturation),
+        };
+    }
+
+    public Mask Clamped()
+    {
+        static double C(double v, double lo, double hi) => double.IsFinite(v) ? Math.Round(Math.Clamp(v, lo, hi), 4) : 0;
+        static double S(double v, double lo = -100, double hi = 100) => double.IsFinite(v) ? Math.Round(Math.Clamp(v, lo, hi), 2) : 0;
+        var linear = Kind?.Trim().ToLowerInvariant() == Linear;
+        var name = string.IsNullOrWhiteSpace(Name) ? null : Name.Trim()[..Math.Min(Name.Trim().Length, 60)];
+        var m = linear
+            ? new Mask { Kind = Linear, X1 = C(X1, -1, 2), Y1 = C(Y1, -1, 2), X2 = C(X2, -1, 2), Y2 = C(Y2, -1, 2) }
+            : new Mask
+            {
+                Kind = Radial,
+                Cx = C(Cx, -1, 2),
+                Cy = C(Cy, -1, 2),
+                Rx = C(Rx, 0.005, 3),
+                Ry = C(Ry, 0.005, 3),
+                Rotation = C(Rotation, -180, 180),
+                Feather = Feather is { } f && f != 50 ? S(f, 0, 100) : null,
+            };
+        // A linear mask with both ends on one point has no direction: nudge the end down a little.
+        if (linear && Math.Abs(m.X2 - m.X1) + Math.Abs(m.Y2 - m.Y1) < 1e-4) m = m with { Y2 = m.Y1 + 0.01 };
+        return m with
+        {
+            Name = name,
+            Invert = Invert,
+            Exposure = S(Exposure, -5, 5),
+            Contrast = S(Contrast),
+            Highlights = S(Highlights),
+            Shadows = S(Shadows),
+            Whites = S(Whites),
+            Blacks = S(Blacks),
+            Temp = S(Temp),
+            Tint = S(Tint),
+            Vibrance = S(Vibrance),
+            Saturation = S(Saturation),
+        };
+    }
+}
+
 public sealed record Recipe
 {
     public int Version { get; init; } = 1;
@@ -52,6 +159,9 @@ public sealed record Recipe
     public double Vignette { get; init; }
     public double Grain { get; init; }
 
+    // Local adjustments, in order; null when there are none.
+    public Mask[]? Masks { get; init; }
+
     public static readonly Recipe Neutral = new();
 
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
@@ -61,6 +171,10 @@ public sealed record Recipe
 
     [JsonIgnore]
     public bool IsNeutral => this with { Version = 1 } == Neutral;
+
+    // Equal when they'd serialize the same: records compare arrays (the masks) by reference otherwise.
+    public bool Equals(Recipe? other) => other is not null && ToJson() == other.ToJson();
+    public override int GetHashCode() => ToJson().GetHashCode();
 
     [JsonIgnore]
     public bool HasGeometry => Rotate != 0 || Angle != 0 || Crop is not null;
@@ -85,7 +199,7 @@ public sealed record Recipe
     }
 
     /// <summary>Compact JSON: only the sliders that moved (and the version).</summary>
-    public string ToJson() => JsonSerializer.Serialize(this with { Version = Version }, Json);
+    public string ToJson() => JsonSerializer.Serialize(this with { Masks = Masks is { Length: > 0 } ? Masks : null }, Json);
 
     public static Recipe? FromJson(string? json)
     {
@@ -148,6 +262,7 @@ public sealed record Recipe
             Sharpening = C(Sharpening, 0, 100),
             Vignette = C(Vignette, -100, 100),
             Grain = C(Grain, 0, 100),
+            Masks = Masks is { Length: > 0 } ? Masks.Where(m => m is not null).Take(Mask.Max).Select(m => m.Clamped()).ToArray() : null,
         };
     }
 }

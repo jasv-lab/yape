@@ -19,6 +19,7 @@ import { exifLine } from '../library/photo-text'
 import { Icon } from '../ui/icon'
 import { Develop } from '../develop/develop'
 import { CropOverlay } from '../develop/crop-overlay'
+import { MaskOverlay } from '../develop/mask-overlay'
 import { outputSize } from '../develop/develop'
 import { EditPanel } from '../develop/edit-panel'
 import { MarksBadges } from './marks-badges'
@@ -39,7 +40,7 @@ const MAX_ZOOM = 8
 @Component({
   selector: 'y-photo-view',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Icon, MarksBadges, EditPanel, CropOverlay],
+  imports: [Icon, MarksBadges, EditPanel, CropOverlay, MaskOverlay],
   host: {
     class: 'absolute inset-0 z-10 flex flex-col bg-canvas focus-container',
     tabindex: '0',
@@ -98,6 +99,9 @@ const MAX_ZOOM = 8
               @for (x of [u]; track x) {
                 <img [src]="x" alt="" draggable="false" />
               }
+            }
+            @if (develop.activeMask() && develop.photoId() === p.id && !before() && !develop.cropDraft()) {
+              <y-mask-overlay [w]="b.w" [h]="b.h" />
             }
           </div>
           @if (before()) {
@@ -500,6 +504,13 @@ export class PhotoView {
       this.cropOverlay()?.onKey(e)
       e.preventDefault()
       e.stopPropagation()
+      return
+    }
+    // Esc puts a selected mask down first (its handles go away), before it would close anything.
+    if (e.key === 'Escape' && this.develop.selectedMask() !== null) {
+      e.preventDefault()
+      e.stopPropagation()
+      this.develop.selectedMask.set(null)
       return
     }
     // Ctrl+0 fit, Ctrl+1 100 %, Ctrl+= / Ctrl+- step (by physical key, like the digits elsewhere).
