@@ -2,6 +2,7 @@ import { Injectable } from '@angular/core'
 import { Observable, repeat, retry, share, Subject, timer } from 'rxjs'
 import { webSocket } from 'rxjs/webSocket'
 import type { PhotoMarks } from '../library/library'
+import type { ClaudeStatus } from './claude'
 import { withToken } from './token'
 
 export type ServerEvent =
@@ -13,6 +14,7 @@ export type ServerEvent =
   | { type: 'marks'; photos: PhotoMarks[] }
   | { type: 'recipes'; photos: { id: number; hash: string; outWidth: number; outHeight: number }[] }
   | { type: 'export'; done: number; total: number; folder: string; failed: string[] }
+  | { type: 'claude'; tool?: string; status: ClaudeStatus }
 
 /**
  * The backend's notifications (Hosting/Events.cs) over the one WebSocket. Reconnects by itself; every

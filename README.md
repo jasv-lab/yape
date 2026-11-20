@@ -10,8 +10,9 @@ A .NET 10 host (Kestrel on 127.0.0.1 + a Photino desktop window) with an Angular
 Status: library, culling and develop: folders, scanning, thumbnails, grid; pick / reject / stars / labels with
 undo and XMP sidecars, bursts and hints, photo view and survey; an Edit panel with live preview (exposure, tone,
 white balance, color, clarity, sharpening, vignette, grain), 12 built-in looks plus your own .cube LUTs, Auto,
-histogram, crop / rotate / straighten, smooth zoom, full screen, copy/paste edits, export to JPEG or 16-bit TIFF.
-Next: MCP. Design: [docs/design.md](docs/design.md) ·
+histogram, crop / rotate / straighten, smooth zoom, full screen, copy/paste edits, export to JPEG or 16-bit TIFF;
+an MCP server so Claude can cull (contact sheets of bursts), mark, edit and export, with its changes undoable.
+Next: collections, stitching. Design: [docs/design.md](docs/design.md) ·
 UI: [docs/ui.md](docs/ui.md).
 
 ## Layout
@@ -67,8 +68,15 @@ installed copies update themselves from there. Locally (output in `dist/release`
 powershell -ExecutionPolicy Bypass -File dev/package-windows.ps1 -Version 0.1.0
 ```
 
+## Claude (MCP)
+
+Ctrl+K → *MCP server for Claude…*: switch it on and copy the `claude mcp add …` line into a terminal (once; the
+token is kept in the OS credential store). Then ask Claude Code things like "go through the Iceland bursts, pick
+the sharpest frame of each and reject the rest" or "give the picks from day 2 a warm film look". While Claude
+works, a pill in yape's top bar counts its changes; ↶ undoes the latest.
+
 ## Privacy
 
 yape doesn't send anything anywhere. It reads the folders you add, writes XMP sidecars next to your photos and
-exports where you tell it to, and checks GitHub releases for updates. Its MCP server (once there) listens on this
-machine only, for an AI client you connect yourself. No telemetry.
+exports where you tell it to, and checks GitHub releases for updates. Its MCP server (off until you switch it on) listens
+on this machine only, for an AI client you connect yourself. No telemetry.

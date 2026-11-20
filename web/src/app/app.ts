@@ -12,6 +12,7 @@ import {
 import { filter, switchMap } from 'rxjs'
 import { Dialog } from '@angular/cdk/dialog'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
+import { Claude } from './core/claude'
 import { Events } from './core/events'
 import { Undo } from './core/undo'
 import { Develop } from './develop/develop'
@@ -27,6 +28,8 @@ import { errorText, Library, Photo } from './library/library'
 import { LibraryActions, THUMB_SIZES } from './library/library-actions'
 import { PhotoGrid } from './library/photo-grid'
 import { Palette } from './palette/palette'
+import { ClaudePill } from './shell/claude-pill'
+import { McpDialog } from './shell/mcp-dialog'
 import { Sidebar } from './shell/sidebar'
 import { StatusBar } from './shell/status-bar'
 import { Icon } from './ui/icon'
@@ -46,7 +49,7 @@ const STATE_KEY = 'yape'
 @Component({
   selector: 'app-root',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Icon, Sidebar, StatusBar, PhotoGrid, NoticesHost, FilterBar, PhotoView, Survey],
+  imports: [Icon, ClaudePill, Sidebar, StatusBar, PhotoGrid, NoticesHost, FilterBar, PhotoView, Survey],
   host: {
     class: 'flex h-full flex-col',
     '(window:keydown)': 'commands.handleKey($event)',
@@ -73,8 +76,8 @@ const STATE_KEY = 'yape'
         <kbd class="ml-auto font-sans text-[11px]">Ctrl+K</kbd>
       </button>
 
-      <!-- Right side: the Claude pill (docs/ui.md §7) arrives with the MCP module. -->
-      <span class="w-[60px]"></span>
+      <!-- Right side: the Claude pill (docs/ui.md §7), only while Claude is using yape. -->
+      <div class="flex min-w-[60px] justify-end"><y-claude-pill /></div>
     </header>
 
     <div class="flex min-h-0 flex-1">
@@ -174,6 +177,7 @@ export class App {
   private readonly develop = inject(Develop)
   private readonly events = inject(Events)
   private readonly dialog = inject(Dialog)
+  private readonly claude = inject(Claude)
   /** An export in progress, for the status bar. */
   protected readonly exporting = signal<{ done: number; total: number } | null>(null)
 
@@ -552,6 +556,21 @@ export class App {
         group: 'View',
         icon: 'sun',
         run: () => this.ui.update({ theme: this.ui.state().theme === 'dark' ? 'light' : 'dark' }),
+      },
+      {
+        id: 'app.mcp',
+        label: 'MCP server for Claude…',
+        group: 'App',
+        icon: 'ai',
+        run: () => this.dialog.open(McpDialog, { autoFocus: 'first-tabbable', restoreFocus: true }),
+      },
+      {
+        id: 'app.claudeUndo',
+        label: "Undo Claude's last change",
+        group: 'App',
+        icon: 'undo',
+        when: () => !!this.claude.status()?.total,
+        run: () => this.claude.undoLast(),
       },
       {
         id: 'app.checkUpdates',

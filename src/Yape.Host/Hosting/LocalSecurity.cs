@@ -22,16 +22,51 @@ public sealed class LocalSecurity
 }
 
 /// <summary>
-/// The UI port: static files are public, /api and /ws need the per-launch token. (The MCP listener, on
-/// its own port with its own token, comes with the Mcp module — as in yadbc, neither token opens the other.)
+/// Two listeners, two worlds, told apart by the port a request arrived on (as in yadbc): the UI port serves the
+/// UI and its API (per-launch token); the MCP port serves only /mcp (persistent bearer token, and only while
+/// MCP is switched on). Neither token opens the other.
 /// </summary>
-public sealed class LocalSecurityMiddleware(RequestDelegate next, LocalSecurity security)
+public sealed class LocalSecurityMiddleware(RequestDelegate next, LocalSecurity security, Mcp.McpState mcp)
 {
     public const string TokenHeader = "X-Yape-Token";
 
     public async Task InvokeAsync(HttpContext ctx)
     {
         var path = ctx.Request.Path;
+
+        if (mcp.Listening && ctx.Connection.LocalPort == mcp.Port)
+        {
+            if (!LocalSecurity.IsLoopbackHost(ctx.Request.Host, mcp.Port))
+            {
+                ctx.Response.StatusCode = StatusCodes.Status421MisdirectedRequest;
+                return;
+            }
+            if (!path.StartsWithSegments("/mcp"))
+            {
+                ctx.Response.StatusCode = StatusCodes.Status404NotFound;
+                return;
+            }
+            if (!mcp.Enabled)
+            {
+                ctx.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                await ctx.Response.WriteAsync("yape's MCP server is switched off (yape: Ctrl+K → MCP server for Claude).");
+                return;
+            }
+            if (!mcp.IsValid(ctx.Request.Headers.Authorization))
+            {
+                ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                ctx.Response.Headers.WWWAuthenticate = "Bearer";
+                return;
+            }
+            await next(ctx);
+            return;
+        }
+
+        if (path.StartsWithSegments("/mcp"))
+        {
+            ctx.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
 
         if (!LocalSecurity.IsLoopbackHost(ctx.Request.Host, security.Port))
         {

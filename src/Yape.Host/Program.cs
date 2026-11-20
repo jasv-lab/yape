@@ -8,6 +8,7 @@ using Yape.Host.Culling;
 using Yape.Host.Develop;
 using Yape.Host.Hosting;
 using Yape.Host.Library;
+using Yape.Host.Mcp;
 
 namespace Yape.Host;
 
@@ -45,8 +46,16 @@ public static class Program
             Args = args,
             ContentRootPath = Directory.Exists(Path.Combine(AppContext.BaseDirectory, "wwwroot")) ? AppContext.BaseDirectory : null,
         });
+        // The MCP endpoint gets its own fixed port; if another yape instance holds it, this one runs without MCP.
+        var mcpPort = McpState.ConfiguredPort();
+        var mcpListening = McpState.PortIsFree(mcpPort);
+
         // Loopback only, never 0.0.0.0: this process reads your photo folders.
-        builder.WebHost.UseKestrel(o => o.Listen(IPAddress.Loopback, fixedPort));
+        builder.WebHost.UseKestrel(o =>
+        {
+            o.Listen(IPAddress.Loopback, fixedPort);
+            if (mcpListening) o.Listen(IPAddress.Loopback, mcpPort);
+        });
         builder.Services.ConfigureHttpJsonOptions(o =>
             o.SerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase)));
         builder.Services.AddSingleton<LocalSecurity>();
@@ -58,6 +67,18 @@ public static class Program
         builder.Services.AddSingleton<Thumbnails>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<Thumbnails>());
         builder.Services.AddSingleton<MarksStore>();
+        builder.Services.AddSingleton<MarksService>();
+        builder.Services.AddSingleton<RecipeService>();
+        builder.Services.AddSingleton<SecretStore>();
+        builder.Services.AddSingleton<McpState>();
+        builder.Services.AddSingleton<ClaudeLog>();
+        // Stateless: every MCP request stands alone — nothing to keep per client between tool calls.
+        builder.Services.AddMcpServer(o =>
+            {
+                o.ServerInfo = new() { Name = "yape", Version = typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "0.0.0" };
+                o.ServerInstructions = YapeTools.Instructions;
+            })
+            .WithHttpTransport(o => o.Stateless = true).WithTools<YapeTools>();
         builder.Services.AddSingleton<Analyzer>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<Analyzer>());
         builder.Services.AddSingleton<Sidecars>();
@@ -83,15 +104,18 @@ public static class Program
         app.MapLibraryEndpoints();
         app.MapCullingEndpoints();
         app.MapDevelopEndpoints();
+        app.MapMcpSettings();
+        app.MapMcp("/mcp");
         app.Map("/ws", (HttpContext ctx, Events events) => events.Handle(ctx));
         app.MapFallbackToFile("index.html");
 
         app.Start();
 
         var port = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses
-            .Select(a => new Uri(a).Port).First();
+            .Select(a => new Uri(a).Port).First(p => !mcpListening || p != mcpPort);
         var security = app.Services.GetRequiredService<LocalSecurity>();
         security.Port = port;
+        app.Services.GetRequiredService<McpState>().Listening = mcpListening;
 
         // The token travels in the URL fragment: never sent to the server, never logged, read once by the UI.
         var url = $"{devUrl ?? $"http://127.0.0.1:{port}"}/#token={security.Token}";

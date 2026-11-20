@@ -12,14 +12,12 @@ public static class CullingEndpoints
     {
         // Rate / flag / label any number of photos. Returns the marks before and after, so the UI can undo
         // by sending the "before" back as changes.
-        app.MapPost("/api/marks", (MarksRequest req, MarksStore marks, Sidecars sidecars, Events events) =>
+        app.MapPost("/api/marks", (MarksRequest req, MarksService marks) =>
         {
             if (req.Changes is not { Length: > 0 }) return Results.BadRequest(new { error = "No changes." });
             if (req.Changes.Select(MarksStore.Validate).FirstOrDefault(e => e is not null) is { } error)
                 return Results.BadRequest(new { error });
             var (before, after) = marks.Apply(req.Changes);
-            events.Publish(new { type = "marks", photos = after });
-            sidecars.Enqueue(after.Select(m => m.Id));
             return Results.Ok(new { before, after });
         });
 

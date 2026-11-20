@@ -2,6 +2,11 @@ import { ChangeDetectionStrategy, Component, computed, inject, input } from '@an
 import { DomSanitizer } from '@angular/platform-browser'
 import {
   ArrowLeft,
+  Check,
+  Copy,
+  Lock,
+  LockOpen,
+  Undo2,
   ChevronDown,
   Crop,
   FlipHorizontal2,
@@ -37,6 +42,11 @@ type IconNode = [tag: string, attrs: Record<string, string | number | undefined>
 /** Static map: only the icons we use end up in the bundle. */
 const ICONS = {
   back: ArrowLeft,
+  check: Check,
+  copy: Copy,
+  lock: Lock,
+  unlock: LockOpen,
+  undo: Undo2,
   'chevron-down': ChevronDown,
   crop: Crop,
   swap: FlipHorizontal2,

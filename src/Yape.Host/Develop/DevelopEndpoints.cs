@@ -20,23 +20,10 @@ public static class DevelopEndpoints
 
         // One endpoint for one photo, a paste onto many and an undo: each item is a photo and its new
         // recipe. Answers with the recipes before, which is what an undo sends back.
-        app.MapPut("/api/develop/recipes", (RecipesRequest req, DevelopStore store, LibraryStore library, Sidecars sidecars, Events events) =>
+        app.MapPut("/api/develop/recipes", (RecipesRequest req, RecipeService recipes) =>
         {
             if (req.Items is not { Length: > 0 }) return Results.BadRequest(new { error = "No photos." });
-            var items = req.Items.Select(i => i with { Recipe = (i.Recipe ?? Recipe.Neutral).Clamped() }).ToArray();
-            var before = store.Set(items);
-            // With the size the edit comes out at (crop, quarter turns), so views size the photo right at once.
-            events.Publish(new
-            {
-                type = "recipes",
-                photos = items.Select(i =>
-                {
-                    var (w, h) = library.File(i.Id) is { Width: { } pw, Height: { } ph } ? i.Recipe.OutputSize(pw, ph) : (0, 0);
-                    return new { i.Id, hash = i.Recipe.Hash, outWidth = w, outHeight = h };
-                }),
-            });
-            sidecars.Enqueue(items.Select(i => i.Id));
-            return Results.Ok(new { before });
+            return Results.Ok(new { before = recipes.Set(req.Items) });
         });
 
         // A live preview of a recipe that isn't saved yet: the photo at `size` px (the stage's size; smaller

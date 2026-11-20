@@ -174,10 +174,14 @@ out Lightroom's `\` for before/after.
 
 ## 7. Claude (MCP) in the UI
 
-- A **Claude pill** in the top bar appears only while Claude is connected: a dot that pulses while it works, a
-  count of changes this session, and ↶ to undo its last tool call. Clicking it opens the history filtered to
-  Claude's changes, grouped per tool call ("rated 34 photos", "applied *Warm Fade* to 6").
-- What Claude changes shows up live in the grid, with the fading "touched" dot.
+- Ctrl+K → *MCP server for Claude…*: on/off, the `claude mcp add …` line (token masked until you reveal it,
+  copy button), *New token*, and a note on what Claude can and can't do.
+- A **Claude pill** at the right of the top bar appears once Claude has called a tool (and stays while it made
+  changes, or for 15 minutes after its last call): a dot that pulses while tool calls come in, the number of
+  changes this session, and ↶ to undo the latest. Clicking it lists the changes, newest first ("4 stars,
+  picked · 1 photo"), with *Undo the latest*. The palette has *Undo Claude's last change* too. Claude's changes
+  are separate from your Ctrl+Z history.
+- What Claude changes shows up live in the grid (the same marks / recipes events as your own edits).
 - When Claude renders previews or contact sheets, nothing pops up in the window; you only see committed changes.
 
 ## 8. Look and feel

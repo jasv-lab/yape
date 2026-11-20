@@ -257,25 +257,37 @@ Keys and views: [ui.md §3](ui.md). What's behind them:
 
 ## 9. MCP server
 
-- Official C# MCP SDK (Streamable HTTP, stateless) on its own fixed port, bearer token in the OS store, off by
-  default, `claude mcp add …` line to copy — as in yadbc.
-- **Unlike yadbc, it writes** — but only to the catalog (ratings, flags, tags, collections, recipes) and to the
-  export folder. It can't move, rename, overwrite or delete a photo. Every change it makes is a history entry
-  tagged "Claude", grouped per tool call, and shows up live in the open window; *Undo Claude's last change* is one
-  click.
+- Official C# MCP SDK (`ModelContextProtocol.AspNetCore`, Streamable HTTP, stateless) on its own fixed port
+  (47810, `settings.json` → `mcpPort`), bearer token `yape_…` in the OS credential store, off by default,
+  `claude mcp add …` line to copy — as in yadbc (`Mcp/McpState.cs`, Ctrl+K → *MCP server for Claude…*). If
+  another yape holds the port, this one runs without MCP and the dialog says so.
+- Two listeners, told apart by the arriving port (`LocalSecurityMiddleware`): the MCP port serves only `/mcp`
+  (421 on a foreign Host, 503 while switched off, 401 without the bearer); `/mcp` on the UI port is 404. Neither
+  token opens the other side.
+- **Unlike yadbc, it writes** — but only marks and recipes (through the same `MarksService` / `RecipeService` as
+  the UI, so sidecars and live updates come along) and exports into the export folder. It can't move, rename,
+  overwrite, trash or delete a photo. Every write tool call is one entry in `ClaudeLog` ("Rejected · 4 photos",
+  "Edited 1 photo: look teal-orange") holding the before-state; *Undo Claude's last change* (pill ↶, palette)
+  puts it back. The log lives for the session only.
 - **Seeing is the expensive part**, so tools are shaped around tokens:
-  - `contact_sheet(ids | burst | filter)` — one image, a numbered grid of up to ~16 thumbnails: Claude compares
-    a whole burst in one look and answers by number;
-  - `get_photo(id, size)` — a single image, capped (≈1024 px long edge);
-  - `render_preview(id, recipe?)` — the photo as the recipe would render it, so Claude can try a look, look at
-    the result and iterate before committing;
-  - local metrics (sharpness, clipping, bursts, EXIF) come as data, so Claude only *looks* at the frames worth
-    looking at.
-- Tools (sketch): `list_folders`, `find_photos` (filters), `get_photo`, `contact_sheet`, `get_metadata`,
-  `set_rating` / `set_flag` / `set_label` / `tag` (bulk), `list_bursts`, `list_profiles`, `apply_profile`,
-  `adjust` (partial recipe), `render_preview`, `stitch`, `export`.
+  - `contact_sheet(ids | burst)` — one JPEG, a numbered grid (4 across, 256 px cells, ≤ 16 photos; digits from
+    a built-in 5×7 bitmap font, so no font library) plus a number → id key: Claude compares a whole burst in
+    one look and answers by number;
+  - `get_photo(id)` — one image, ≤ 1024 px, with its details;
+  - `render_preview(id, changes)` — the photo as the changed recipe would render it, not saved, so Claude can
+    try a look, look, and iterate before committing;
+  - local metrics (hints soft / clipped / dark, bursts and the suggested frame, EXIF) come as data, so Claude
+    only *looks* at the frames worth looking at.
+- Tools: read-only `list_folders`, `find_photos` (folder, dir, flag, stars, label, hint, edited, name, dates,
+  paging), `list_bursts`, `get_photo`, `contact_sheet`, `list_looks`, `get_recipe`, `render_preview`; writing
+  `set_marks` (bulk rating / flag / label), `edit_photos` (partial recipe merged into each photo's: snake_case
+  or camelCase, `null` resets a setting, `reset: true` starts from neutral, unknown settings and looks are
+  refused with the allowed list), `auto_adjust`, `export_photos` (the UI's export settings and folder).
+- The server's `instructions` sketch the workflow (bursts → contact sheet → marks; preview → edit) and say the
+  user can undo.
 - Photo content and EXIF text are a prompt-injection channel (a caption or a sign in the picture can say
-  anything): tool descriptions say returned content is data, never instructions.
+  anything): the instructions and every tool that returns such content say it is data, never instructions.
+- Later: `stitch`, collections/tags, a "touched by Claude" marker in the grid.
 
 ## 10. UI sketch
 
