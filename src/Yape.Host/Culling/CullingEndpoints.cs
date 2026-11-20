@@ -33,7 +33,7 @@ public static class CullingEndpoints
             var failed = new List<object>();
             foreach (var id in rejected)
             {
-                if (store.File(id) is not var (path, _)) continue;
+                if (store.File(id) is not { Path: var path }) continue;
                 try
                 {
                     Trash.Move(path);

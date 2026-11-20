@@ -1,0 +1,96 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Yape.Host.Develop;
+
+/// <summary>
+/// An edit (docs/design.md §6): a few numbers, never pixels. Every slider is 0 when untouched, so a
+/// missing field, an old recipe and a new one all mean "neutral". Ranges are the sliders': exposure in EV
+/// (−5…+5), the rest −100…+100 (sharpening and grain 0…100). The original file is never written; pixels
+/// exist only in previews, thumbnails and exports.
+/// </summary>
+public sealed record Recipe
+{
+    public int Version { get; init; } = 1;
+
+    // Light
+    public double Exposure { get; init; }
+    public double Contrast { get; init; }
+    public double Highlights { get; init; }
+    public double Shadows { get; init; }
+    public double Whites { get; init; }
+    public double Blacks { get; init; }
+
+    // Color
+    public double Temp { get; init; }
+    public double Tint { get; init; }
+    public double Vibrance { get; init; }
+    public double Saturation { get; init; }
+
+    // Detail
+    public double Clarity { get; init; }
+    public double Sharpening { get; init; }
+
+    // Effects
+    public double Vignette { get; init; }
+    public double Grain { get; init; }
+
+    public static readonly Recipe Neutral = new();
+
+    static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingDefault,
+    };
+
+    [JsonIgnore]
+    public bool IsNeutral => this with { Version = 1 } == Neutral;
+
+    /// <summary>Compact JSON: only the sliders that moved (and the version).</summary>
+    public string ToJson() => JsonSerializer.Serialize(this with { Version = Version }, Json);
+
+    public static Recipe? FromJson(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try
+        {
+            return JsonSerializer.Deserialize<Recipe>(json, Json)?.Clamped();
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Short and stable: names the recipe in cache keys (an edited photo's thumbnails) and image URLs, so
+    /// a changed edit is a new URL and nothing stale is ever served.
+    /// </summary>
+    [JsonIgnore]
+    public string Hash => IsNeutral ? "" : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(ToJson())), 0, 6).ToLowerInvariant();
+
+    /// <summary>Within the sliders' ranges, whatever a client or an old sidecar sent.</summary>
+    public Recipe Clamped()
+    {
+        static double C(double v, double lo, double hi) => double.IsFinite(v) ? Math.Round(Math.Clamp(v, lo, hi), 2) : 0;
+        return this with
+        {
+            Version = 1,
+            Exposure = C(Exposure, -5, 5),
+            Contrast = C(Contrast, -100, 100),
+            Highlights = C(Highlights, -100, 100),
+            Shadows = C(Shadows, -100, 100),
+            Whites = C(Whites, -100, 100),
+            Blacks = C(Blacks, -100, 100),
+            Temp = C(Temp, -100, 100),
+            Tint = C(Tint, -100, 100),
+            Vibrance = C(Vibrance, -100, 100),
+            Saturation = C(Saturation, -100, 100),
+            Clarity = C(Clarity, -100, 100),
+            Sharpening = C(Sharpening, 0, 100),
+            Vignette = C(Vignette, -100, 100),
+            Grain = C(Grain, 0, 100),
+        };
+    }
+}

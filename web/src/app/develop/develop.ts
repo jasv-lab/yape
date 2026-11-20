@@ -1,0 +1,357 @@
+import { HttpClient, HttpResponse } from '@angular/common/http'
+import { computed, DestroyRef, inject, Injectable, signal, untracked } from '@angular/core'
+import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop'
+import { auditTime, catchError, combineLatest, debounceTime, filter, map, of, Subject, switchMap } from 'rxjs'
+import { Commands } from '../core/commands'
+import { Undo } from '../core/undo'
+import { Marks } from '../culling/marks'
+import { errorText, Library } from '../library/library'
+import { Notices } from '../ui/notices'
+
+/** Develop/Recipe.cs: every slider 0 when untouched; absent = 0. */
+export type Recipe = Partial<Record<SliderKey, number>>
+
+export type SliderKey =
+  | 'exposure'
+  | 'contrast'
+  | 'highlights'
+  | 'shadows'
+  | 'whites'
+  | 'blacks'
+  | 'temp'
+  | 'tint'
+  | 'vibrance'
+  | 'saturation'
+  | 'clarity'
+  | 'sharpening'
+  | 'vignette'
+  | 'grain'
+
+export interface SliderDef {
+  key: SliderKey
+  label: string
+  min: number
+  max: number
+  step: number
+  /** A colored track (temperature, tint, saturation). */
+  track?: string
+}
+
+export interface Section {
+  id: string
+  label: string
+  sliders: SliderDef[]
+}
+
+const B = (key: SliderKey, label: string, track?: string): SliderDef => ({
+  key,
+  label,
+  min: -100,
+  max: 100,
+  step: 1,
+  track,
+})
+
+/** The edit panel's sections, in the order you'd work (docs/ui.md §4). */
+export const SECTIONS: Section[] = [
+  {
+    id: 'light',
+    label: 'Light',
+    sliders: [
+      { key: 'exposure', label: 'Exposure', min: -5, max: 5, step: 0.05 },
+      B('contrast', 'Contrast'),
+      B('highlights', 'Highlights'),
+      B('shadows', 'Shadows'),
+      B('whites', 'Whites'),
+      B('blacks', 'Blacks'),
+    ],
+  },
+  {
+    id: 'color',
+    label: 'Color',
+    sliders: [
+      B('temp', 'Temperature', 'linear-gradient(90deg, #3c7bd9, #d8d8d8, #e0a030)'),
+      B('tint', 'Tint', 'linear-gradient(90deg, #3fae4a, #d8d8d8, #c040b8)'),
+      B('vibrance', 'Vibrance'),
+      B('saturation', 'Saturation', 'linear-gradient(90deg, #888, #e0484d, #f5d90a, #46a758, #3e63dd)'),
+    ],
+  },
+  {
+    id: 'detail',
+    label: 'Detail',
+    sliders: [B('clarity', 'Clarity'), { key: 'sharpening', label: 'Sharpening', min: 0, max: 100, step: 1 }],
+  },
+  {
+    id: 'effects',
+    label: 'Effects',
+    sliders: [B('vignette', 'Vignette'), { key: 'grain', label: 'Grain', min: 0, max: 100, step: 1 }],
+  },
+]
+
+export const ALL_SLIDERS = SECTIONS.flatMap((s) => s.sliders)
+
+/** Without the zeros: what's stored and compared. */
+export function clean(r: Recipe): Recipe {
+  const out: Recipe = {}
+  for (const s of ALL_SLIDERS) if (r[s.key]) out[s.key] = r[s.key]
+  return out
+}
+
+export const same = (a: Recipe, b: Recipe) => JSON.stringify(clean(a)) === JSON.stringify(clean(b))
+
+export interface Histogram {
+  r: number[]
+  g: number[]
+  b: number[]
+  l: number[]
+}
+
+export interface Preview {
+  url: string
+  histogram: Histogram | null
+  photoId: number
+}
+
+/**
+ * The photo being edited (docs/ui.md §4): its recipe as you move sliders, a live preview rendered by the
+ * backend (Develop/Renderer.cs) — at half size while a slider is being dragged, full size when it's let
+ * go, stale requests cancelled — saved a moment after the last change, each change one undo step.
+ */
+@Injectable({ providedIn: 'root' })
+export class Develop {
+  private readonly http = inject(HttpClient)
+  private readonly library = inject(Library)
+  private readonly undo = inject(Undo)
+  private readonly notices = inject(Notices)
+  private readonly commands = inject(Commands)
+  private readonly marks = inject(Marks)
+
+  /** The photo in the edit panel; null when the panel is closed. */
+  readonly photoId = signal<number | null>(null)
+  readonly recipe = signal<Recipe>({})
+  /** A slider is being dragged: previews render at half size so they keep up. */
+  readonly dragging = signal(false)
+  /** Long edge the stage shows, in device pixels. */
+  readonly size = signal(1600)
+  readonly preview = signal<Preview | null>(null)
+  readonly rendering = signal(false)
+  readonly edited = computed(() => Object.keys(clean(this.recipe())).length > 0)
+
+  /** Copied with Ctrl+Shift+C, for Ctrl+Shift+V. */
+  private clipboard: Recipe | null = null
+  private gestureBefore: Recipe | null = null
+  private readonly save$ = new Subject<{ id: number; recipe: Recipe }>()
+
+  constructor() {
+    const destroy = inject(DestroyRef)
+
+    // Live preview. auditTime: at most one request per frame while dragging; switchMap cancels the one in
+    // flight (HttpClient aborts it), so the newest slider position always wins.
+    combineLatest([
+      toObservable(this.photoId),
+      toObservable(this.recipe),
+      toObservable(this.size),
+      toObservable(this.dragging),
+    ])
+      .pipe(
+        auditTime(16),
+        switchMap(([id, recipe, size, dragging]) => {
+          if (id === null) return of(null)
+          this.rendering.set(true)
+          return this.http
+            .post(
+              `/api/develop/${id}/preview`,
+              { recipe: clean(recipe), size: Math.round(dragging ? size / 2 : size) },
+              { responseType: 'blob', observe: 'response' },
+            )
+            .pipe(
+              map((res: HttpResponse<Blob>) => ({ res, id })),
+              catchError(() => of(null)),
+            )
+        }),
+        takeUntilDestroyed(destroy),
+      )
+      .subscribe((r) => {
+        this.rendering.set(false)
+        if (!r?.res.body) return
+        const old = this.preview()
+        const header = r.res.headers.get('X-Yape-Histogram')
+        this.preview.set({
+          url: URL.createObjectURL(r.res.body),
+          histogram: header ? (JSON.parse(header) as Histogram) : null,
+          photoId: r.id,
+        })
+        if (old) URL.revokeObjectURL(old.url)
+      })
+
+    // Saved a moment after the last change (one request per pause, not per slider step).
+    this.save$
+      .pipe(
+        debounceTime(400),
+        switchMap(({ id, recipe }) => this.put([{ id, recipe }])),
+        takeUntilDestroyed(destroy),
+      )
+      .subscribe()
+  }
+
+  register() {
+    const current = () => this.marks.target()?.current() ?? null
+    const targets = () => this.marks.target()?.ids() ?? []
+    this.commands.register(
+      {
+        id: 'develop.auto',
+        label: 'Auto (exposure, white balance, black and white points)',
+        group: 'Develop',
+        icon: 'ai',
+        shortcut: 'Shift+A',
+        when: () => this.photoId() !== null,
+        run: () => this.auto(),
+      },
+      {
+        id: 'develop.reset',
+        label: 'Reset all edits',
+        group: 'Develop',
+        icon: 'refresh',
+        when: () => this.photoId() !== null && this.edited(),
+        run: () => this.replace({}, 'Reset'),
+      },
+      {
+        id: 'develop.copy',
+        label: 'Copy edits',
+        group: 'Develop',
+        shortcut: 'Ctrl+Shift+C',
+        when: () => !!current(),
+        run: () => this.copy(current()!.id),
+      },
+      {
+        id: 'develop.paste',
+        label: 'Paste edits',
+        group: 'Develop',
+        shortcut: 'Ctrl+Shift+V',
+        when: () => !!this.clipboard && targets().length > 0,
+        run: () => this.paste(targets()),
+      },
+    )
+  }
+
+  /** Opens a photo in the panel: its saved recipe comes from the backend. */
+  open(id: number) {
+    if (this.photoId() === id) return
+    this.photoId.set(id)
+    this.recipe.set({})
+    this.http.get<Recipe>(`/api/develop/${id}/recipe`).subscribe((r) => {
+      if (this.photoId() === id) this.recipe.set(clean(r))
+    })
+  }
+
+  close() {
+    this.photoId.set(null)
+    const old = this.preview()
+    if (old) URL.revokeObjectURL(old.url)
+    this.preview.set(null)
+  }
+
+  /**
+   * A slider moved. 'start' and 'end' bracket a drag (one undo step for the whole drag); 'set' is a
+   * one-off change (typed value, double-click reset, arrow key).
+   */
+  setValue(key: SliderKey, value: number, phase: 'start' | 'move' | 'end' | 'set') {
+    if (phase === 'start') {
+      this.gestureBefore = this.recipe()
+      this.dragging.set(true)
+      return
+    }
+    const prior = this.recipe()
+    // Keyboard steps on a focused slider arrive as move + end without a start.
+    if (phase === 'move' && !this.gestureBefore) this.gestureBefore = prior
+    this.recipe.update((r) => ({ ...r, [key]: value }))
+    if (phase === 'move') return
+    this.dragging.set(false)
+    const before = phase === 'set' ? prior : (this.gestureBefore ?? prior)
+    this.gestureBefore = null
+    this.commit(before, ALL_SLIDERS.find((s) => s.key === key)!.label)
+  }
+
+  /** Replaces the whole recipe (Auto, Reset, a section reset) as one undo step. */
+  replace(recipe: Recipe, label: string) {
+    const before = this.recipe()
+    this.recipe.set(clean(recipe))
+    this.commit(before, label)
+  }
+
+  private commit(before: Recipe, label: string) {
+    const id = this.photoId()
+    const after = clean(this.recipe())
+    if (id === null || same(before, after)) return
+    this.save$.next({ id, recipe: after })
+    this.undo.push({
+      label,
+      undo: () => this.restore(id, before),
+      redo: () => this.restore(id, after),
+    })
+  }
+
+  private restore(id: number, recipe: Recipe) {
+    if (this.photoId() === id) this.recipe.set(clean(recipe))
+    this.put([{ id, recipe }]).subscribe()
+  }
+
+  private put(items: { id: number; recipe: Recipe }[]) {
+    return this.http
+      .put<{ before: { id: number; recipe: Recipe }[] }>('/api/develop/recipes', {
+        items: items.map((i) => ({ id: i.id, recipe: clean(i.recipe) })),
+      })
+      .pipe(
+        catchError((e) => {
+          this.notices.show(`Couldn't save the edit: ${errorText(e)}`, 'error')
+          return of(null)
+        }),
+      )
+  }
+
+  auto() {
+    const id = this.photoId()
+    if (id === null) return
+    this.http.post<Recipe>(`/api/develop/${id}/auto`, {}).subscribe({
+      // Auto fills the sliders it knows; the rest of the edit (clarity, grain…) stays.
+      next: (r) => this.photoId() === id && this.replace({ ...this.recipe(), ...r }, 'Auto'),
+      error: (e) => this.notices.show(`Auto failed: ${errorText(e)}`, 'error'),
+    })
+  }
+
+  copy(id: number) {
+    const fromPanel = this.photoId() === id
+    ;(fromPanel ? of(this.recipe()) : this.http.get<Recipe>(`/api/develop/${id}/recipe`)).subscribe((r) => {
+      this.clipboard = clean(r)
+      const n = Object.keys(this.clipboard).length
+      this.notices.show(n ? `Copied ${n} edit${n > 1 ? 's' : ''}.` : 'Copied: no edits (pasting resets).')
+    })
+  }
+
+  /** Pastes the copied recipe onto these photos (the whole recipe: it replaces theirs), as one undo step. */
+  paste(ids: number[]) {
+    const recipe = this.clipboard
+    if (!recipe || !ids.length) return
+    const after = ids.map((id) => ({ id, recipe }))
+    this.put(after)
+      .pipe(filter((r): r is NonNullable<typeof r> => !!r))
+      .subscribe(({ before }) => {
+        const open = this.photoId()
+        if (open !== null && ids.includes(open)) this.recipe.set(recipe)
+        const label = `Paste edits${ids.length > 1 ? ` (${ids.length} photos)` : ''}`
+        this.undo.push({
+          label,
+          undo: () => this.putAll(before),
+          redo: () => this.putAll(after),
+        })
+        this.notices.show(`Pasted onto ${ids.length} photo${ids.length > 1 ? 's' : ''}.`)
+      })
+  }
+
+  private putAll(items: { id: number; recipe: Recipe }[]) {
+    const open = untracked(this.photoId)
+    const mine = items.find((i) => i.id === open)
+    if (mine) this.recipe.set(clean(mine.recipe))
+    this.put(items).subscribe()
+  }
+}

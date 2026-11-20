@@ -123,26 +123,23 @@ out Lightroom's `\` for before/after.
 
 ## 4. Edit panel
 
-- **Order** (top to bottom = the order you'd work in): **Auto** button · **Look** · Light · Color · Detail ·
-  Effects · Crop. Sections collapse and remember their state; Light is open by default.
-  - Light: Exposure, Contrast, Highlights, Shadows, Whites, Blacks, Curve (collapsed sub-part).
-  - Color: Temp, Tint, Vibrance, Saturation, per-hue mixer (collapsed sub-part).
-  - Detail: Clarity, Texture, Sharpening.
-  - Effects: Vignette, Grain.
-- **Sliders** (Visual Electric / Telegram): label left, value small and gray on the same row; the value turns
-  accent-colored when not neutral, so you see at a glance what's been touched. Bipolar sliders fill from the
-  center. Temp, Tint and Saturation tracks show their color gradient. Double-click a slider or its label resets
-  it; each section header has a ↺ that appears only when the section has changes. Click the value to type one;
-  ↑/↓ nudge it while hovered, Shift for ×10.
-- **Look picker:** a grid of live thumbnails of *this* photo through each look (rendered small and cached), tabs
-  Favorites · All · Recent. Picking one shows a single **Amount** slider (0–100) right under the grid (VSCO,
-  Google Photos). Hover previews a look on the main photo without applying it.
-- **Before/after:** hold **B** to see the original; Shift+B toggles a split view with a draggable divider.
-- **Copy / paste edits:** Ctrl+Shift+C / Ctrl+Shift+V with a small checklist of sections; or select photos in the
-  Grid and *Paste edits* from the floating bar. *Sync* from the selection's first photo is the same command.
-- **Presets:** the palette and the Look picker's "Presets" tab; *Save current as preset…* asks for name and
-  which sections to include.
-- **Histogram** at the panel bottom; clicking it toggles the clipping overlay (also J).
+- **E** opens the Edit panel on the right of the photo view (from the grid it opens the focused photo with the
+  panel). Top to bottom: **histogram** (RGB screen-blended over luminance, clipping ticks at the ends), **Auto**
+  (Shift+A) and **Reset**, then the sections in the order you'd work: **Light** (Exposure, Contrast,
+  Highlights, Shadows, Whites, Blacks), **Color** (Temperature, Tint, Vibrance, Saturation), **Detail**
+  (Clarity, Sharpening), **Effects** (Vignette, Grain). Sections collapse (remembered); a section's reset shows
+  only when something in it moved. Look picker, crop, curve and per-hue mixer: next.
+- **Sliders** (Visual Electric / Telegram): label left, value right, accent-colored once moved; bipolar ones
+  fill from the center; Temperature, Tint and Saturation show their colors on the track. Double-click resets;
+  click the value to type one; arrow keys step a focused slider (the photo view leaves arrows to it).
+- **Live preview:** the stage shows the backend's render as you drag (half size while dragging, full when you
+  let go, the newest position always wins). Saved a moment after the last change. Each drag is one undo step
+  (Ctrl+Z / Ctrl+Y: one history together with the culling marks).
+- **Before/after:** hold **B** for the original (an "Original" pill shows). A split view is for later.
+- **Copy / paste edits:** Ctrl+Shift+C copies the photo's whole recipe; Ctrl+Shift+V pastes it onto the grid's
+  selection (or the photo in front), replacing theirs, as one undo step. (In dev mode with dev tools on,
+  Ctrl+Shift+C is the inspector's; the shipped window has no dev tools.)
+- **Edited** photos carry a small sliders pill in the grid, and their thumbnails show the edit.
 
 ## 5. Crop
 
@@ -152,11 +149,11 @@ out Lightroom's `\` for before/after.
 
 ## 6. Export
 
-- Ctrl+Shift+E (the photo or the selection) opens a small dialog (Recraft-like): **preset** list on top, then
-  format (JPEG / TIFF 16-bit), quality, long edge, color space, destination folder. Metadata, sharpening,
-  filename template and watermark sit behind *More*. One Export button; progress in the status bar, a toast with
-  *Show in folder* at the end.
-- Ctrl+E exports again with the last preset, no dialog.
+- **Ctrl+Shift+E** (the selection, or the photo in front) opens a small dialog: format (JPEG / TIFF 16-bit
+  as pills), quality (JPEG), size (full, 3840, 2560, 2048, 1080), metadata (keep EXIF; include GPS, off by
+  default), folder with *Change...*. The choices are remembered; **Ctrl+E** exports again with them, no dialog.
+  Progress in the status bar; a notice with *Show in folder* when done. Presets, filename templates and a
+  watermark: later.
 
 ## 7. Claude (MCP) in the UI
 

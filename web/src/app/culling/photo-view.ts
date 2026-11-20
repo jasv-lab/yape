@@ -2,6 +2,7 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  DestroyRef,
   effect,
   ElementRef,
   inject,
@@ -15,6 +16,8 @@ import { UiState } from '../core/ui-state'
 import { Library, Photo } from '../library/library'
 import { exifLine } from '../library/photo-text'
 import { Icon } from '../ui/icon'
+import { Develop } from '../develop/develop'
+import { EditPanel } from '../develop/edit-panel'
 import { MarksBadges } from './marks-badges'
 
 /** Frames either side of the current one kept in the filmstrip (and preloaded nearest first). */
@@ -29,11 +32,13 @@ const STRIP = 40
 @Component({
   selector: 'y-photo-view',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Icon, MarksBadges],
+  imports: [Icon, MarksBadges, EditPanel],
   host: {
     class: 'absolute inset-0 z-10 flex flex-col bg-canvas focus-container',
     tabindex: '0',
     '(keydown)': 'onKey($event)',
+    '(keyup)': 'onKeyUp($event)',
+    '(window:blur)': 'before.set(false)',
   },
   template: `
     @if (photo(); as p) {
@@ -46,27 +51,43 @@ const STRIP = 40
         <span class="flex-1"></span>
         <y-marks-badges [photo]="p" />
         <span class="text-faint tabular-nums">{{ index() + 1 }} / {{ photos().length }}</span>
+        <button
+          class="btn h-7"
+          [class.btn-primary]="ui.state().editPanel"
+          [title]="'Edit panel · E'"
+          (click)="toggleEdit()"
+        >
+          <y-icon name="smart" [size]="14" />Edit
+        </button>
       </div>
 
-      <div
-        #stage
-        class="stage relative min-h-0 flex-1 overflow-hidden"
-        [class.zoomed]="zoomed()"
-        (mousedown)="onDown($event)"
-        (click)="onStageClick($event)"
-      >
-        @if (!zoomed()) {
-          <img class="fit" [src]="library.thumbUrl(p, 1600)" [alt]="p.name" draggable="false" />
-        } @else {
-          <div
-            class="one"
-            [style.width.px]="natural().w"
-            [style.height.px]="natural().h"
-            [style.transform]="pan()"
-          >
-            <img [src]="library.thumbUrl(p, 1600)" alt="" draggable="false" />
-            <img [src]="library.fullUrl(p)" [alt]="p.name" draggable="false" />
-          </div>
+      <div class="flex min-h-0 flex-1">
+        <div
+          #stage
+          class="stage relative min-h-0 min-w-0 flex-1 overflow-hidden"
+          [class.zoomed]="zoomed()"
+          (mousedown)="onDown($event)"
+          (click)="onStageClick($event)"
+        >
+          @if (!zoomed()) {
+            <img class="fit" [src]="shown(p)" [alt]="p.name" draggable="false" />
+            @if (before()) {
+              <span class="pill pill-tonal absolute top-3 left-3">Original</span>
+            }
+          } @else {
+            <div
+              class="one"
+              [style.width.px]="natural().w"
+              [style.height.px]="natural().h"
+              [style.transform]="pan()"
+            >
+              <img [src]="library.thumbUrl(p, 1600)" alt="" draggable="false" />
+              <img [src]="library.fullUrl(p)" [alt]="p.name" draggable="false" />
+            </div>
+          }
+        </div>
+        @if (ui.state().editPanel) {
+          <y-edit-panel />
         }
       </div>
 
@@ -153,6 +174,20 @@ export class PhotoView {
 
   readonly index = signal(0)
   readonly photo = computed(() => this.photos()[this.index()] ?? null)
+  protected readonly develop = inject(Develop)
+  /** B held: the original, as shot. */
+  protected readonly before = signal(false)
+
+  /**
+   * What the stage shows: the original while B is held; the live render while editing (once it's for this
+   * photo); otherwise the 1600 px thumbnail — which shows the saved edit.
+   */
+  protected shown(p: Photo): string {
+    if (this.before()) return this.library.originalUrl(p)
+    const preview = this.develop.preview()
+    if (this.ui.state().editPanel && preview?.photoId === p.id) return preview.url
+    return this.library.thumbUrl(p, 1600)
+  }
 
   protected readonly zoomed = signal(false)
   /** Top-left of the 100 % image within the stage, in CSS px. */
@@ -206,6 +241,35 @@ export class PhotoView {
       )
     })
     queueMicrotask(() => this.host.nativeElement.focus({ preventScroll: true }))
+
+    // The Edit panel follows the photo in front; closing it (or the view) ends the editing session.
+    effect(() => {
+      const p = this.photo()
+      const open = this.ui.state().editPanel
+      untracked(() => (open && p ? this.develop.open(p.id) : this.develop.close()))
+    })
+    inject(DestroyRef).onDestroy(() => this.develop.close())
+
+    // Previews are rendered at the size the stage shows them (device pixels), capped at the proxy's 2560.
+    const observer = new ResizeObserver(([e]) =>
+      this.develop.size.set(
+        Math.min(2560, Math.max(e.contentRect.width, e.contentRect.height) * devicePixelRatio),
+      ),
+    )
+    effect((cleanup) => {
+      const el = this.stage()?.nativeElement
+      if (!el) return
+      observer.observe(el)
+      cleanup(() => observer.unobserve(el))
+    })
+  }
+
+  toggleEdit() {
+    this.ui.update({ editPanel: !this.ui.state().editPanel })
+  }
+
+  protected onKeyUp(e: KeyboardEvent) {
+    if (e.key.toLowerCase() === 'b') this.before.set(false)
   }
 
   go(index: number) {
@@ -231,6 +295,8 @@ export class PhotoView {
 
   protected onKey(e: KeyboardEvent) {
     if (e.ctrlKey || e.altKey || e.metaKey) return
+    // A focused slider or value box in the Edit panel keeps its own keys (arrows step the slider).
+    if (e.target instanceof HTMLInputElement) return
     const keys: Record<string, () => void> = {
       ArrowRight: () => this.go(this.index() + 1),
       ArrowDown: () => this.go(this.index() + 1),
@@ -239,6 +305,8 @@ export class PhotoView {
       Home: () => this.go(0),
       End: () => this.go(this.photos().length - 1),
       ' ': () => this.toggleZoom(),
+      b: () => this.before.set(true),
+      B: () => this.before.set(true),
       Escape: () => (this.zoomed() ? this.zoomed.set(false) : this.close.emit(this.photo()!)),
     }
     const action = keys[e.key]

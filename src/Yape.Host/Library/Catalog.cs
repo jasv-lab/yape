@@ -73,6 +73,10 @@ public sealed class Catalog
             ALTER TABLE photos ADD COLUMN dhash     TEXT;                        -- 64-bit difference hash, hex
             ALTER TABLE photos ADD COLUMN analyzed  TEXT;                        -- '<fingerprint>:<Analyzer.Version>' measured
             """,
+            // Develop: the edit (Develop/Recipe.cs as JSON; NULL = untouched).
+            """
+            ALTER TABLE photos ADD COLUMN recipe TEXT;
+            """,
         ];
         for (var v = version; v < steps.Length; v++)
         {

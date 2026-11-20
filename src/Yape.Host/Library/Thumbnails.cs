@@ -42,20 +42,26 @@ public sealed class Thumbnails : BackgroundService
 
     public static int Fit(int requested) => Sizes.FirstOrDefault(s => s >= requested, Sizes[^1]);
 
-    string CachePath(string fingerprint, int size) => Path.Combine(_dir, fingerprint[..2], $"{fingerprint}-{size}.jpg");
+    /// <summary>An edited photo's thumbnails are its own (the recipe's hash in the name), rendered through the recipe.</summary>
+    string CachePath(string fingerprint, string recipeHash, object size) =>
+        Path.Combine(_dir, fingerprint[..2], recipeHash.Length > 0 ? $"{fingerprint}-{recipeHash}-{size}.jpg" : $"{fingerprint}-{size}.jpg");
 
     /// <summary>The cached thumbnail's path, rendering it first if needed; null if the photo is gone or unreadable.</summary>
-    public Task<string?> GetAsync(long photoId, int size, CancellationToken ct = default)
+    public Task<string?> GetAsync(long photoId, int size, CancellationToken ct = default, bool original = false)
     {
-        if (_store.File(photoId) is not var (path, fingerprint)) return Task.FromResult<string?>(null);
-        var target = CachePath(fingerprint, size);
+        if (_store.File(photoId) is not { } file) return Task.FromResult<string?>(null);
+        if (original) file = file with { Recipe = Develop.Recipe.Neutral };
+        var target = CachePath(file.Fingerprint, file.Recipe.Hash, size);
         if (File.Exists(target)) return Task.FromResult<string?>(target);
         // Two requests for the same thumbnail (grid + prefetch) share one render.
-        var lazy = _inFlight.GetOrAdd(target, t => new Lazy<Task<string?>>(() => RenderToCacheAsync(path, size, t)));
+        var lazy = _inFlight.GetOrAdd(target, t => new Lazy<Task<string?>>(() =>
+            RenderToCacheAsync(file.Path, t, () => file.Recipe.IsNeutral
+                ? Render(file.Path, size)
+                : Develop.Renderer.Jpeg(Develop.Renderer.Apply(Develop.Renderer.Load(file.Path, size), file.Recipe, photoId), 82))));
         return lazy.Value.WaitAsync(ct);
     }
 
-    async Task<string?> RenderToCacheAsync(string source, int size, string target, int q = 82)
+    async Task<string?> RenderToCacheAsync(string source, string target, Func<byte[]> render)
     {
         await _slots.WaitAsync();
         try
@@ -64,8 +70,7 @@ public sealed class Thumbnails : BackgroundService
             {
                 try
                 {
-                    using var img = LoadSrgb8(source, size);
-                    var bytes = img.JpegsaveBuffer(q: q, keep: Enums.ForeignKeep.None, optimizeCoding: true);
+                    var bytes = render();
                     Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                     var tmp = target + ".tmp";
                     File.WriteAllBytes(tmp, bytes);
@@ -118,13 +123,22 @@ public sealed class Thumbnails : BackgroundService
     /// </summary>
     public async Task<(string Path, string ContentType)?> GetFullAsync(long photoId, CancellationToken ct = default)
     {
-        if (_store.File(photoId) is not var (path, fingerprint)) return null;
-        var ext = Path.GetExtension(path).ToLowerInvariant();
-        if (ext is ".jpg" or ".jpeg" or ".jpe") return (path, "image/jpeg");
-        var target = Path.Combine(_dir, fingerprint[..2], $"{fingerprint}-full.jpg");
+        if (_store.File(photoId) is not { } file) return null;
+        var ext = Path.GetExtension(file.Path).ToLowerInvariant();
+        if (file.Recipe.IsNeutral && ext is ".jpg" or ".jpeg" or ".jpe") return (file.Path, "image/jpeg");
+        // An edited photo (or a TIFF) at 100 %: rendered once at full size, the same way an export is.
+        var target = CachePath(file.Fingerprint, file.Recipe.Hash, "full");
         if (!File.Exists(target))
         {
-            var lazy = _inFlight.GetOrAdd(target, t => new Lazy<Task<string?>>(() => RenderToCacheAsync(path, 100_000, t, q: 92)));
+            var lazy = _inFlight.GetOrAdd(target, t => new Lazy<Task<string?>>(() => RenderToCacheAsync(file.Path, t, () =>
+            {
+                if (file.Recipe.IsNeutral)
+                {
+                    using var img = LoadSrgb8(file.Path, 100_000);
+                    return img.JpegsaveBuffer(q: 92, keep: Enums.ForeignKeep.None, optimizeCoding: true);
+                }
+                return Develop.Renderer.Jpeg(Develop.Renderer.Apply(Develop.Renderer.Load(file.Path, 0), file.Recipe, photoId), 92);
+            })));
             if (await lazy.Value.WaitAsync(ct) is null) return null;
         }
         return (target, "image/jpeg");
@@ -137,12 +151,13 @@ public sealed class Thumbnails : BackgroundService
     {
         await foreach (var batch in _prefetch.Reader.ReadAllAsync(ct))
         {
-            var todo = batch.Where(p => !File.Exists(CachePath(p.Fingerprint, Sizes[0]))).ToList();
+            var todo = batch.Where(p => !File.Exists(CachePath(p.Fingerprint, p.RecipeHash, Sizes[0]))).ToList();
             if (todo.Count == 0) continue;
             var done = 0;
             // Two at a time: the grid's own requests stay quick while this runs.
             await Parallel.ForEachAsync(todo, new ParallelOptions { MaxDegreeOfParallelism = 2, CancellationToken = ct }, async (p, token) =>
             {
+                await Foreground.YieldAsync(token);
                 await GetAsync(p.Id, Sizes[0], token);
                 var n = Interlocked.Increment(ref done);
                 if (n % 25 == 0 || n == todo.Count) _events.Publish(new { type = "thumbs", done = n, total = todo.Count });

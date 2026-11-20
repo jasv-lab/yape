@@ -10,6 +10,12 @@ import {
   viewChild,
 } from '@angular/core'
 import { filter, switchMap } from 'rxjs'
+import { Dialog } from '@angular/cdk/dialog'
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
+import { Events } from './core/events'
+import { Undo } from './core/undo'
+import { Develop } from './develop/develop'
+import { ExportDialog } from './develop/export-dialog'
 import { FilterBar } from './culling/filter-bar'
 import { Marks } from './culling/marks'
 import { PhotoView } from './culling/photo-view'
@@ -146,7 +152,7 @@ const STATE_KEY = 'yape'
       </main>
     </div>
 
-    <y-status-bar [selected]="selectedCount()" />
+    <y-status-bar [selected]="selectedCount()" [exporting]="exporting()" />
     <y-notices />
   `,
 })
@@ -164,6 +170,12 @@ export class App {
   private readonly confirm = inject(Confirm)
   private readonly notices = inject(Notices)
   private readonly http = inject(HttpClient)
+  private readonly undo = inject(Undo)
+  private readonly develop = inject(Develop)
+  private readonly events = inject(Events)
+  private readonly dialog = inject(Dialog)
+  /** An export in progress, for the status bar. */
+  protected readonly exporting = signal<{ done: number; total: number } | null>(null)
 
   protected readonly noFilters = NO_FILTERS
   /** What's in front: the grid, one photo, or several side by side (docs/ui.md §2). */
@@ -296,6 +308,10 @@ export class App {
     else history.forward()
   }
 
+  private exportDialog(ids: number[]) {
+    this.dialog.open(ExportDialog, { data: { ids }, autoFocus: 'first-tabbable', restoreFocus: true })
+  }
+
   private deleteRejected() {
     const rejected = this.library.visible().filter((p) => p.flag < 0)
     if (!rejected.length) return
@@ -332,8 +348,24 @@ export class App {
   }
 
   constructor() {
+    this.undo.register()
     this.actions.register()
     this.marks.register()
+    this.develop.register()
+
+    // Export progress: a notice when one finishes, with the way to its folder.
+    this.events.events$.pipe(takeUntilDestroyed()).subscribe((e) => {
+      if (e.type !== 'export') return
+      this.exporting.set(e.done < e.total ? e : null)
+      if (e.done === e.total)
+        this.notices.show(
+          e.failed.length
+            ? `Exported ${e.total - e.failed.length} of ${e.total}; ${e.failed.length} failed: ${e.failed[0]}`
+            : `Exported ${e.total} photo${e.total > 1 ? 's' : ''}.`,
+          e.failed.length ? 'error' : 'info',
+          { label: 'Show in folder', run: () => this.http.post('/api/export/reveal', {}).subscribe() },
+        )
+    })
 
     // The culling keys act on whatever is in front.
     effect(() => {
@@ -413,6 +445,41 @@ export class App {
         group: 'View',
         shortcut: 'Alt+ArrowRight',
         run: () => history.forward(),
+      },
+      {
+        id: 'view.edit',
+        label: 'Edit panel',
+        group: 'Develop',
+        icon: 'smart',
+        shortcut: 'E',
+        when: () => this.mode() !== 'survey' && !!this.marks.target()?.current(),
+        run: () => {
+          if (this.mode() === 'photo') this.photoView()?.toggleEdit()
+          else {
+            this.ui.update({ editPanel: true })
+            this.openSingle(this.grid()!.focused()!)
+          }
+        },
+      },
+      {
+        id: 'develop.export',
+        label: 'Export…',
+        group: 'Develop',
+        icon: 'download',
+        shortcut: 'Ctrl+Shift+E',
+        when: () => (this.marks.target()?.ids().length ?? 0) > 0,
+        run: () => this.exportDialog(this.marks.target()!.ids()),
+      },
+      {
+        id: 'develop.exportAgain',
+        label: 'Export again with the last settings',
+        group: 'Develop',
+        shortcut: 'Ctrl+E',
+        when: () => (this.marks.target()?.ids().length ?? 0) > 0,
+        run: () =>
+          this.http
+            .post('/api/export', { ids: this.marks.target()!.ids(), ...this.ui.state().export })
+            .subscribe({ error: (e) => this.notices.show(errorText(e), 'error') }),
       },
       {
         id: 'view.filmstrip',

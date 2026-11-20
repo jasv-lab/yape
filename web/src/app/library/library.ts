@@ -53,6 +53,8 @@ export interface Photo {
   /** 1 pick, -1 reject, 0 none */
   flag: number
   label: Label | null
+  /** The edit's hash ('' when untouched): part of image URLs, so an edit is a new URL. */
+  recipeHash: string
   /** Its burst, if it's in one: id = the burst's first frame. */
   burst: { id: number; size: number; index: number; best: boolean } | null
   /** Culling hints from the analyzer (Culling/Bursts.cs). */
@@ -167,6 +169,16 @@ export class Library {
     )
   }
 
+  /** Edits changed: the photos get their new hash, so their thumbnails reload as edited. */
+  applyRecipes(hashes: { id: number; hash: string }[]) {
+    const byId = new Map(hashes.map((h) => [h.id, h.hash]))
+    this.photos.update((ps) =>
+      ps.map((p) =>
+        byId.has(p.id) && byId.get(p.id) !== p.recipeHash ? { ...p, recipeHash: byId.get(p.id)! } : p,
+      ),
+    )
+  }
+
   setFilters(patch: Partial<Filters>) {
     this.ui.update({ filters: { ...this.filters(), ...patch } })
   }
@@ -185,6 +197,7 @@ export class Library {
       if (e.type === 'analysis')
         this.analysis.set(e.done >= e.total ? null : { done: e.done, total: e.total })
       if (e.type === 'marks') this.applyMarks(e.photos)
+      if (e.type === 'recipes') this.applyRecipes(e.photos)
     })
 
     merge(
@@ -272,12 +285,17 @@ export class Library {
   }
 
   thumbUrl(photo: Photo, size: 480 | 1600): string {
-    return withToken(`/img/thumb/${photo.id}?s=${size}&v=${photo.fingerprint}`)
+    return withToken(`/img/thumb/${photo.id}?s=${size}&v=${photo.fingerprint}${photo.recipeHash}`)
+  }
+
+  /** As shot, without the edit: before / after. */
+  originalUrl(photo: Photo): string {
+    return withToken(`/img/thumb/${photo.id}?s=1600&original=true&v=${photo.fingerprint}`)
   }
 
   /** Full resolution, for the 100 % view. */
   fullUrl(photo: Photo): string {
-    return withToken(`/img/full/${photo.id}?v=${photo.fingerprint}`)
+    return withToken(`/img/full/${photo.id}?v=${photo.fingerprint}${photo.recipeHash}`)
   }
 }
 

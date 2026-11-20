@@ -156,28 +156,54 @@ Keys and views: [ui.md §3](ui.md). What's behind them:
 - **Virtual copies:** several recipes per photo; one is current.
 - **History:** every change is an entry (who: you / Claude / Auto), undoable, snapshot-able.
 
-### Renderer (one implementation for preview and export)
-- Decode with libvips → convert from the file's ICC profile (sRGB, Display P3, Adobe RGB) to **linear float in a
-  wide working space** (linear Rec.2020). 8-bit sources band if you push them hard; working in float at least
-  never compounds rounding between steps.
-- **All per-pixel color operations compile into one 3D LUT** (65³, tetrahedral interpolation): WB, exposure,
-  global tone, color, the profile LUT, and the output transform. The recipe changes → the LUT is rebuilt
-  (milliseconds) → applying it is one lookup per pixel no matter how many sliders moved. Hue/saturation work is
-  done in OKLCh, so saturating a color doesn't shift its hue.
-- **Spatial operations** run on float buffers around the LUT: crop/rotate first; local tone (highlights/shadows
-  with a guided-filter mask) and clarity before it; sharpening, vignette and grain after. Radii are defined
-  relative to the image's size, so a half-size preview looks like the full-size export.
-- **Preview** = the same renderer on a cached proxy sized to the viewport (≈2–4 MP), returned as a JPEG. While a
-  slider is being dragged it renders at half that and refines when you let go; stale renders are cancelled
-  (latest wins: `switchMap` on the client, a `CancellationToken` on the server). 100 % zoom renders only the
-  visible tile at full resolution.
-- **Why on the CPU, not WebGL:** MCP edits and exports happen without the window, so the renderer has to live in
-  the backend anyway; one renderer means preview can't drift from export. If dragging turns out too slow, the LUT
-  design gives a cheap escape: upload the backend-built LUT as a 3D texture and apply it in a WebGL2 shader —
-  the color math still exists only once.
-- **Auto:** exposure and white balance from the histogram/gray-world estimate, a gentle contrast curve; written into
-  the recipe as ordinary values you can see and change.
-- Histogram (RGB + luminance) and clipping overlay from the preview render.
+### What's built (v1)
+- **Recipe** (`Develop/Recipe.cs`): exposure (EV), contrast, highlights, shadows, whites, blacks, temperature,
+  tint, vibrance, saturation, clarity, sharpening, vignette, grain. Stored as compact JSON (only moved sliders)
+  in `photos.recipe` and in the sidecar (`yape:Recipe`), so a copied folder keeps its edits; a short hash of it
+  names edited thumbnails in the cache and in image URLs, so a changed edit is never served stale. Crop, curve,
+  per-hue mixer, looks, presets, virtual copies: next.
+- **Edited thumbnails:** the grid and the photo view show the edit (rendered through the recipe, cached by
+  fingerprint + recipe hash); `?original=true` gives the photo as shot (hold B).
+
+### Renderer (one implementation for previews, thumbnails and export)
+- **Decode** (`Develop/Renderer.cs`) upright to **16-bit sRGB**: JPEGs through libvips' thumbnail
+  (shrink-on-load), TIFFs at their full 16 bits through the ICC conversion. (The first plan was linear
+  Rec.2020 float; for JPEG/TIFF sources a 16-bit sRGB-encoded buffer indexed by a LUT gets the same result
+  without 4x the memory: the linear-light math happens inside the LUT.)
+- **All per-pixel color operations compile into one 3D LUT** (`Develop/ColorLut.cs`, 33^3, tetrahedral; exact
+  for the identity, so an untouched photo comes out as it went in): white balance and exposure as gains in
+  linear light; the tone sliders as a curve on luminance in the encoded (perceptual) domain, put back onto RGB
+  as a ratio so hue is kept; vibrance / saturation on OKLab chroma; out-of-gamut colors pulled toward their own
+  gray instead of clipped per channel (a boosted blue sky stays blue, doesn't go cyan). Building it: 2-10 ms.
+- **Then, in C#, row-parallel**: the vignette folded into the LUT pass; clarity and sharpening as one
+  luminance pass (`Develop/Detail.cs`: clarity = difference from a wide blur computed at reduced resolution,
+  weighted to the midtones; sharpening = unsharp mask with a soft threshold); grain last (hashed value noise on
+  cells ~1 px at 2400 px, seeded per photo, so it doesn't crawl and is the same relative size in a preview and
+  an export). All radii are relative to the image's size.
+- **Preview** (`POST /api/develop/{id}/preview`): the recipe on a decoded 2560 px proxy (kept for the last few
+  photos), scaled to the stage's size (also kept), JPEG + histogram (in a response header, so it arrives with
+  the pixels). While a slider is dragged the UI asks for half size; `switchMap` aborts the stale request.
+  Measured on the sample set: **1600 px with every effect on: 45-75 ms render, 70-120 ms round trip; half
+  size about 35 ms**, fast enough that the CPU renderer stays (no WebGL needed so far). A `Server-Timing`
+  header breaks each preview down (lut-build, color, detail, grain, jpeg, histogram) for the dev tools.
+- Lessons from measuring: libvips' RGB -> Lab -> RGB round trips (its sharpen) and chains of image operations
+  for a per-pixel multiply (the vignette) cost more than the whole edit; Lanczos-shrinking 4 MP per request
+  too. Background jobs (scan, analysis, thumbnail fill) yield while previews are being requested
+  (`Hosting/Foreground.cs`): a startup scan alongside turned 60 ms previews into 400 ms. Workstation GC,
+  low-latency mode and a thread per core from the start (`Program.cs`, csproj), as befits a desktop app.
+- **Auto** (`Develop/AutoTone.cs`): gentle by design: a third of a gray-world white balance (a sunset is warm
+  on purpose), half the way to a mid-gray median exposure (max 1 EV), black / white points toward the
+  0.5 % / 99.5 % percentiles, +10 contrast and vibrance; capped well inside each slider. Written into the
+  recipe as ordinary values.
+- **100 % zoom** of an edited photo renders it once at full size (cached, like a TIFF's full view).
+
+### Export (`Develop/Exporter.cs`)
+- JPEG (8-bit, quality) or **TIFF 16-bit** (Deflate), full size or a long edge, sRGB with the profile embedded,
+  into a folder you choose (default `Pictures/yape exports`), never next to the originals by default, never
+  over an existing file (`name-2.jpg`). Background job, two at a time, progress events; "Show in folder" after.
+- **Metadata:** the capture EXIF is carried over (orientation reset to 1, the pixels are upright now; GPS left
+  out unless ticked). *Known gap:* libvips doesn't write an EXIF block into TIFF, so 16-bit TIFF exports have
+  the ICC profile but no EXIF.
 
 ## 7. Stitching
 

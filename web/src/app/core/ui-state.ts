@@ -33,6 +33,21 @@ export interface UiStateData {
   autoAdvance: boolean
   /** Photo view: the filmstrip under the photo. */
   filmstrip: boolean
+  /** Photo view: the Edit panel on the right. */
+  editPanel: boolean
+  /** Edit panel sections that are collapsed. */
+  devCollapsed: string[]
+  /** The export dialog's last choices. */
+  export: ExportSettings
+}
+
+export interface ExportSettings {
+  format: 'jpeg' | 'tiff'
+  quality: number
+  /** 0 = full size */
+  longEdge: number
+  metadata: boolean
+  gps: boolean
 }
 
 const DEFAULTS: UiStateData = {
@@ -44,6 +59,9 @@ const DEFAULTS: UiStateData = {
   filters: NO_FILTERS,
   autoAdvance: true,
   filmstrip: true,
+  editPanel: false,
+  devCollapsed: [],
+  export: { format: 'jpeg', quality: 90, longEdge: 0, metadata: true, gps: false },
 }
 
 /**

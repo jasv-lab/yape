@@ -39,6 +39,9 @@ import { Library } from '../library/library'
     @if (library.analysis(); as a) {
       <span>Analyzing {{ a.done.toLocaleString() }} / {{ a.total.toLocaleString() }}</span>
     }
+    @if (exporting(); as x) {
+      <span>Exporting {{ x.done }} / {{ x.total }}</span>
+    }
     @if (library.thumbs(); as t) {
       <span>Thumbnails {{ t.done.toLocaleString() }} / {{ t.total.toLocaleString() }}</span>
     }
@@ -72,6 +75,7 @@ export class StatusBar {
   protected readonly ui = inject(UiState)
 
   readonly selected = input(0)
+  readonly exporting = input<{ done: number; total: number } | null>(null)
 
   protected readonly counts = computed(() => {
     let picked = 0

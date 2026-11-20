@@ -80,9 +80,9 @@ public sealed class MarksStore(Catalog catalog)
             ?? (meta.XmpRating is not null || meta.XmpLabel is not null
                 ? new Marks(Math.Clamp(meta.XmpRating ?? 0, 0, 5), meta.XmpRating < 0 ? -1 : 0, NormalizeLabel(meta.XmpLabel))
                 : null);
-        if (marks is null or { Rating: 0, Flag: 0, Label: null }) return;
-        using var cmd = c.Command("UPDATE photos SET rating = $r, flag = $f, label = $l WHERE id = $id", tx,
-            ("$r", marks.Rating), ("$f", marks.Flag), ("$l", marks.Label), ("$id", id));
+        if (marks is null or { Rating: 0, Flag: 0, Label: null, Recipe: null }) return;
+        using var cmd = c.Command("UPDATE photos SET rating = $r, flag = $f, label = $l, recipe = $recipe WHERE id = $id", tx,
+            ("$r", marks.Rating), ("$f", marks.Flag), ("$l", marks.Label), ("$recipe", marks.Recipe), ("$id", id));
         cmd.ExecuteNonQuery();
     }
 }

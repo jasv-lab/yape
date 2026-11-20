@@ -63,7 +63,7 @@ public sealed class CullingTests : IDisposable
 
     static Photo P(long id, string at, double? sharp = 100, double? clipHigh = 0, string? hash = "0000000000000000", string camera = "X-T5") =>
         new(id, 1, "", $"{id}.jpg", "jpeg", 3000, 2000, at, camera, null, null, null, null, null, $"fp{id}", 0, 0, null,
-            sharp, clipHigh, 0, hash);
+            sharp, clipHigh, 0, hash, null);
 
     [Fact]
     public void Frames_seconds_apart_that_look_alike_form_a_burst_with_a_suggestion()

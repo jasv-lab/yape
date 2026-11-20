@@ -5,7 +5,8 @@ using Yape.Host.Library;
 
 namespace Yape.Host.Culling;
 
-public sealed record Marks(int Rating, int Flag, string? Label);
+/// <summary>What a sidecar holds for yape: the marks, and the edit (Develop/Recipe.cs JSON) if any.</summary>
+public sealed record Marks(int Rating, int Flag, string? Label, string? Recipe = null);
 
 /// <summary>
 /// XMP sidecars (docs/design.md §3): your marks next to the photo, in the fields other tools read —
@@ -57,7 +58,7 @@ public sealed class Sidecars(LibraryStore store, Catalog catalog, ILogger<Sideca
         while (_queue.Reader.TryRead(out var id)) ids.Add(id);
         foreach (var id in ids)
         {
-            if (store.File(id) is not var (path, _) || MarksOf(id) is not { } marks) continue;
+            if (store.File(id) is not { Path: var path } || MarksOf(id) is not { } marks) continue;
             try
             {
                 Write(PathFor(path), marks);
@@ -72,16 +73,16 @@ public sealed class Sidecars(LibraryStore store, Catalog catalog, ILogger<Sideca
     Marks? MarksOf(long id)
     {
         using var c = catalog.Open();
-        using var cmd = c.Command("SELECT rating, flag, label FROM photos WHERE id = $id", null, ("$id", id));
+        using var cmd = c.Command("SELECT rating, flag, label, recipe FROM photos WHERE id = $id", null, ("$id", id));
         using var r = cmd.ExecuteReader();
-        return r.Read() ? new Marks(r.GetInt32(0), r.GetInt32(1), r.GetStringOrNull(2)) : null;
+        return r.Read() ? new Marks(r.GetInt32(0), r.GetInt32(1), r.GetStringOrNull(2), r.GetStringOrNull(3)) : null;
     }
 
     /// <summary>Creates or merges the sidecar. Public for tests.</summary>
     public static void Write(string sidecar, Marks marks)
     {
         var exists = File.Exists(sidecar);
-        if (!exists && marks is { Rating: 0, Flag: 0, Label: null }) return;
+        if (!exists && marks is { Rating: 0, Flag: 0, Label: null, Recipe: null }) return;
 
         var doc = exists ? XDocument.Load(sidecar, LoadOptions.PreserveWhitespace) : NewDocument();
         var rdf = doc.Descendants(Rdf + "RDF").FirstOrDefault() ?? throw new XmlException("No rdf:RDF in the sidecar");
@@ -96,6 +97,8 @@ public sealed class Sidecars(LibraryStore store, Catalog catalog, ILogger<Sideca
         Set(desc, Xmp + "Label", marks.Label);
         Set(desc, Yape + "Pick", marks.Flag > 0 ? "1" : null);
         Set(desc, Yape + "Stars", marks.Flag < 0 && marks.Rating > 0 ? marks.Rating.ToString() : null);
+        // The edit travels with the photo: a folder copied to another machine keeps it.
+        Set(desc, Yape + "Recipe", marks.Recipe);
         if (desc.GetPrefixOfNamespace(Xmp) is null) desc.Add(new XAttribute(XNamespace.Xmlns + "xmp", Xmp));
         if (desc.GetPrefixOfNamespace(Yape) is null && desc.Attributes().Any(a => a.Name.Namespace == Yape))
             desc.Add(new XAttribute(XNamespace.Xmlns + "yape", Yape));
@@ -118,7 +121,9 @@ public sealed class Sidecars(LibraryStore store, Catalog catalog, ILogger<Sideca
             var rating = int.TryParse(Get(desc, Xmp + "Rating"), out var r) ? r : 0;
             var stars = int.TryParse(Get(desc, Yape + "Stars"), out var s) ? s : 0;
             var flag = rating < 0 ? -1 : Get(desc, Yape + "Pick") == "1" ? 1 : 0;
-            return new Marks(rating < 0 ? Math.Clamp(stars, 0, 5) : Math.Clamp(rating, 0, 5), flag, MarksStore.NormalizeLabel(Get(desc, Xmp + "Label")));
+            var recipe = Develop.Recipe.FromJson(Get(desc, Yape + "Recipe"));
+            return new Marks(rating < 0 ? Math.Clamp(stars, 0, 5) : Math.Clamp(rating, 0, 5), flag,
+                MarksStore.NormalizeLabel(Get(desc, Xmp + "Label")), recipe is { IsNeutral: false } ? recipe.ToJson() : null);
         }
         catch (Exception e) when (e is IOException or XmlException or UnauthorizedAccessException)
         {

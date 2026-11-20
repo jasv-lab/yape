@@ -86,7 +86,7 @@ const WHEEL_STEP = 40
               }
             </div>
           }
-          @if (p.rating || p.hints.length || isCover(p)) {
+          @if (p.rating || p.hints.length || isCover(p) || p.recipeHash) {
             <div class="marks bottom">
               @if (p.rating) {
                 <span class="pill pill-sm pill-stars" [title]="p.rating + ' stars'">{{
@@ -97,6 +97,9 @@ const WHEEL_STEP = 40
                 <span class="pill pill-sm pill-warn" [title]="hintText[h]">{{ h }}</span>
               }
               <span class="flex-1"></span>
+              @if (p.recipeHash) {
+                <span class="pill pill-sm pill-icon" title="Edited"><y-icon name="smart" [size]="10" /></span>
+              }
               @if (isCover(p)) {
                 <span
                   class="pill pill-sm"

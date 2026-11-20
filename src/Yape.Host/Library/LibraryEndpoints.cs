@@ -83,15 +83,17 @@ public static class LibraryEndpoints
                 v.Photo.Rating,
                 v.Photo.Flag,
                 v.Photo.Label,
+                v.Photo.RecipeHash,
                 v.Burst,
                 v.Hints,
             }));
 
         // <img src> can't send the token header: /img takes it in the query (LocalSecurityMiddleware).
         // The URL carries the fingerprint (?v=), so the browser may cache it for good.
-        app.MapGet("/img/thumb/{id:long}", async (long id, int? s, Thumbnails thumbs, HttpContext ctx) =>
+        // ?original=1: as shot, without the edit (before / after).
+        app.MapGet("/img/thumb/{id:long}", async (long id, int? s, bool? original, Thumbnails thumbs, HttpContext ctx) =>
         {
-            var file = await thumbs.GetAsync(id, Thumbnails.Fit(s ?? Thumbnails.Sizes[0]), ctx.RequestAborted);
+            var file = await thumbs.GetAsync(id, Thumbnails.Fit(s ?? Thumbnails.Sizes[0]), ctx.RequestAborted, original == true);
             if (file is null) return Results.NotFound();
             ctx.Response.Headers.CacheControl = "private, max-age=31536000, immutable";
             return Results.File(file, "image/jpeg");

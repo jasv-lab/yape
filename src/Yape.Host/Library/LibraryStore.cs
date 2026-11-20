@@ -30,7 +30,14 @@ public sealed record Photo(
     double? Sharpness,
     double? ClipHigh,
     double? ClipLow,
-    string? DHash);
+    string? DHash,
+    string? RecipeJson)
+{
+    /// <summary>The edit's hash ("" when untouched): in image URLs and thumbnail cache keys.</summary>
+    public string RecipeHash => Develop.Recipe.FromJson(RecipeJson)?.Hash ?? "";
+}
+
+public sealed record PhotoFile(string Path, string Fingerprint, Develop.Recipe Recipe);
 
 /// <summary>Folders and photos in the catalog. Never touches the files themselves.</summary>
 public sealed class LibraryStore(Catalog catalog)
@@ -121,7 +128,8 @@ public sealed class LibraryStore(Catalog catalog)
                    CASE WHEN analyzed = fingerprint || ':' || $v THEN sharpness END,
                    CASE WHEN analyzed = fingerprint || ':' || $v THEN clip_high END,
                    CASE WHEN analyzed = fingerprint || ':' || $v THEN clip_low END,
-                   CASE WHEN analyzed = fingerprint || ':' || $v THEN dhash END
+                   CASE WHEN analyzed = fingerprint || ':' || $v THEN dhash END,
+                   recipe
             FROM photos
             WHERE missing = 0 {(folderId is null ? "" : "AND folder_id = $folder")}
             ORDER BY coalesce(taken_at, '9999'), rel_path COLLATE NOCASE
@@ -138,21 +146,25 @@ public sealed class LibraryStore(Catalog catalog)
                 r.GetString(3), r.GetIntOrNull(4), r.GetIntOrNull(5), r.GetStringOrNull(6), r.GetStringOrNull(7),
                 r.GetStringOrNull(8), r.GetIntOrNull(9), r.GetStringOrNull(10), r.GetDoubleOrNull(11),
                 r.GetDoubleOrNull(12), r.GetString(13), r.GetInt32(14), r.GetInt32(15), r.GetStringOrNull(16),
-                r.GetDoubleOrNull(17), r.GetDoubleOrNull(18), r.GetDoubleOrNull(19), r.GetStringOrNull(20)));
+                r.GetDoubleOrNull(17), r.GetDoubleOrNull(18), r.GetDoubleOrNull(19), r.GetStringOrNull(20),
+                r.GetStringOrNull(21)));
         }
         return list;
     }
 
-    /// <summary>Where a photo's file is, and its fingerprint (the thumbnail cache key).</summary>
-    public (string Path, string Fingerprint)? File(long photoId)
+    /// <summary>Where a photo's file is, its fingerprint (the thumbnail cache key) and its edit.</summary>
+    public PhotoFile? File(long photoId)
     {
         using var c = catalog.Open();
         using var cmd = c.Command("""
-            SELECT f.path, p.rel_path, p.fingerprint FROM photos p JOIN folders f ON f.id = p.folder_id
+            SELECT f.path, p.rel_path, p.fingerprint, p.recipe FROM photos p JOIN folders f ON f.id = p.folder_id
             WHERE p.id = $id AND p.missing = 0
             """, null, ("$id", photoId));
         using var r = cmd.ExecuteReader();
-        return r.Read() ? (Path.Combine(r.GetString(0), r.GetString(1).Replace('/', Path.DirectorySeparatorChar)), r.GetString(2)) : null;
+        return r.Read()
+            ? new PhotoFile(Path.Combine(r.GetString(0), r.GetString(1).Replace('/', Path.DirectorySeparatorChar)), r.GetString(2),
+                Develop.Recipe.FromJson(r.GetStringOrNull(3)) ?? Develop.Recipe.Neutral)
+            : null;
     }
 
     static string Normalize(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path.Trim().Trim('"')));

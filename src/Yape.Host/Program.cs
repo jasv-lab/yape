@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Velopack;
 using Yape.Host.Culling;
+using Yape.Host.Develop;
 using Yape.Host.Hosting;
 using Yape.Host.Library;
 
@@ -19,6 +20,13 @@ public static class Program
         // The installer's hooks (shortcuts on install, cleanup on uninstall) run the app with special
         // arguments and exit here; a normal start passes straight through. Nothing to do when not installed.
         VelopackApp.Build().Run();
+
+        // Editing allocates big pixel buffers at slider speed; a blocking full GC mid-drag is a visible hitch.
+        System.Runtime.GCSettings.LatencyMode = System.Runtime.GCLatencyMode.SustainedLowLatency;
+        // The renderer's row-parallel passes run on the thread pool; starting with a thread per core means a
+        // slider drag never waits for the pool to grow (it adds threads slowly, on purpose, for servers).
+        ThreadPool.GetMinThreads(out var workers, out var io);
+        ThreadPool.SetMinThreads(Math.Max(workers, Environment.ProcessorCount * 2), io);
 
         // YAPE_HEADLESS=1: no window, serve on a fixed port and print the URL (for browser-based debugging).
         // YAPE_DEV_URL=http://localhost:4200: the window loads `ng serve`, which proxies /api and /ws to us.
@@ -54,6 +62,10 @@ public static class Program
         builder.Services.AddHostedService(sp => sp.GetRequiredService<Analyzer>());
         builder.Services.AddSingleton<Sidecars>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<Sidecars>());
+        builder.Services.AddSingleton<DevelopStore>();
+        builder.Services.AddSingleton<Proxies>();
+        builder.Services.AddSingleton<Exporter>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<Exporter>());
         builder.Services.AddSingleton<Scanner>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<Scanner>());
 
@@ -69,6 +81,7 @@ public static class Program
         app.MapUpdateEndpoints();
         app.MapLibraryEndpoints();
         app.MapCullingEndpoints();
+        app.MapDevelopEndpoints();
         app.Map("/ws", (HttpContext ctx, Events events) => events.Handle(ctx));
         app.MapFallbackToFile("index.html");
 

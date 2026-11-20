@@ -11,6 +11,8 @@ export type ServerEvent =
   | { type: 'thumbs'; done: number; total: number }
   | { type: 'analysis'; done: number; total: number }
   | { type: 'marks'; photos: PhotoMarks[] }
+  | { type: 'recipes'; photos: { id: number; hash: string }[] }
+  | { type: 'export'; done: number; total: number; folder: string; failed: string[] }
 
 /**
  * The backend's notifications (Hosting/Events.cs) over the one WebSocket. Reconnects by itself; every

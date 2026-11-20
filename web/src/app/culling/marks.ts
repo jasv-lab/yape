@@ -2,6 +2,7 @@ import { HttpClient } from '@angular/common/http'
 import { inject, Injectable, signal } from '@angular/core'
 import { Commands } from '../core/commands'
 import { UiState } from '../core/ui-state'
+import { Undo } from '../core/undo'
 import { errorText, Label, Library, Photo, PhotoMarks } from '../library/library'
 import { Notices } from '../ui/notices'
 
@@ -25,11 +26,6 @@ export interface CullTarget {
   advance(): void
 }
 
-interface UndoEntry {
-  label: string
-  before: PhotoMarks[]
-}
-
 const LABEL_KEYS: [string, Label][] = [
   ['6', 'Red'],
   ['7', 'Yellow'],
@@ -39,8 +35,8 @@ const LABEL_KEYS: [string, Label][] = [
 
 /**
  * Pick / reject / stars / color labels (docs/ui.md §3): applied at once on screen, saved through
- * /api/marks, undoable (Ctrl+Z / Ctrl+Y) — the backend answers with the marks before the change, and undo
- * simply sends those back.
+ * /api/marks, undoable (Ctrl+Z / Ctrl+Y) through the shared undo history: an entry holds the marks before
+ * and after, and undo / redo just send one or the other.
  */
 @Injectable({ providedIn: 'root' })
 export class Marks {
@@ -50,9 +46,9 @@ export class Marks {
   private readonly notices = inject(Notices)
   private readonly ui = inject(UiState)
 
+  private readonly undo = inject(Undo)
+
   readonly target = signal<CullTarget | null>(null)
-  private readonly undoStack: UndoEntry[] = []
-  private readonly redoStack: UndoEntry[] = []
 
   register() {
     const has = () => (this.target()?.ids().length ?? 0) > 0
@@ -142,23 +138,6 @@ export class Marks {
         group: 'Culling',
         run: () => this.ui.update({ autoAdvance: !this.ui.state().autoAdvance }),
       },
-      {
-        id: 'edit.undo',
-        label: 'Undo',
-        group: 'Edit',
-        shortcut: 'Ctrl+Z',
-        when: () => this.undoStack.length > 0,
-        run: () => this.undo(),
-      },
-      {
-        id: 'edit.redo',
-        label: 'Redo',
-        group: 'Edit',
-        shortcut: 'Ctrl+Y',
-        also: ['Ctrl+Shift+Z'],
-        when: () => this.redoStack.length > 0,
-        run: () => this.redo(),
-      },
     )
   }
 
@@ -167,67 +146,37 @@ export class Marks {
     const target = this.target()
     const ids = target?.ids() ?? []
     if (!ids.length) return
-    this.apply(label, ids, patch, this.undoStack)
-    this.redoStack.length = 0
+    const byId = new Map(this.library.photos().map((p) => [p.id, p]))
+    const before = ids
+      .map((id) => byId.get(id))
+      .filter((p): p is Photo => !!p)
+      .map(({ id, rating, flag, label }) => ({ id, rating, flag, label }))
+    const after = before.map((p) => ({
+      ...p,
+      rating: patch.rating ?? p.rating,
+      flag: patch.flag ?? p.flag,
+      label: patch.label === undefined ? p.label : patch.label || null,
+    }))
+    const name = ids.length > 1 ? `${label} (${ids.length} photos)` : label
+    this.set(after, before)
+    this.undo.push({ label: name, undo: () => this.set(before, after), redo: () => this.set(after, before) })
     if (advance && ids.length === 1 && this.ui.state().autoAdvance) target!.advance()
   }
 
-  private apply(label: string, ids: number[], patch: MarkPatch, pushTo: UndoEntry[]) {
-    // Optimistic: the grid shows it now; the backend's answer (and its event) confirm it.
-    const byId = new Map(this.library.photos().map((p) => [p.id, p]))
-    const previous = ids.map((id) => byId.get(id)).filter((p): p is Photo => !!p)
-    this.library.applyMarks(
-      previous.map((p) => ({
-        id: p.id,
-        rating: patch.rating ?? p.rating,
-        flag: patch.flag ?? p.flag,
-        label: patch.label === undefined ? p.label : patch.label || null,
-      })),
-    )
-    this.send([{ ids, ...patch }], label, pushTo, previous)
-  }
-
-  private send(
-    changes: (MarkPatch & { ids: number[] })[],
-    label: string,
-    pushTo: UndoEntry[],
-    previous: PhotoMarks[],
-  ) {
-    this.http.post<{ before: PhotoMarks[]; after: PhotoMarks[] }>('/api/marks', { changes }).subscribe({
-      next: ({ before, after }) => {
-        pushTo.push({ label, before })
-        if (pushTo.length > 200) pushTo.shift()
-        this.library.applyMarks(after)
-      },
+  /**
+   * Shows `marks` at once (optimistic) and saves them; if saving fails, puts `fallback` back. Each photo
+   * is sent with all three values, so an undo restores exactly what was there.
+   */
+  private set(marks: PhotoMarks[], fallback: PhotoMarks[]) {
+    if (!marks.length) return
+    this.library.applyMarks(marks)
+    const changes = marks.map((m) => ({ ids: [m.id], rating: m.rating, flag: m.flag, label: m.label ?? '' }))
+    this.http.post<{ after: PhotoMarks[] }>('/api/marks', { changes }).subscribe({
+      next: ({ after }) => this.library.applyMarks(after),
       error: (e) => {
-        this.library.applyMarks(previous.map(({ id, rating, flag, label }) => ({ id, rating, flag, label })))
+        this.library.applyMarks(fallback)
         this.notices.show(`Couldn't save: ${errorText(e)}`, 'error')
       },
     })
-  }
-
-  undo() {
-    this.restore(this.undoStack.pop(), this.redoStack, 'Undid')
-  }
-
-  redo() {
-    this.restore(this.redoStack.pop(), this.undoStack, 'Redid')
-  }
-
-  /** Puts the marks back as they were before an entry, and files the reverse on the other stack. */
-  private restore(entry: UndoEntry | undefined, pushTo: UndoEntry[], verb: string) {
-    if (!entry) return
-    const now = new Map(this.library.photos().map((p) => [p.id, p]))
-    const previous = entry.before.map((b) => now.get(b.id) ?? b)
-    this.library.applyMarks(entry.before)
-    this.send(
-      entry.before.map((b) => ({ ids: [b.id], rating: b.rating, flag: b.flag, label: b.label ?? '' })),
-      entry.label,
-      pushTo,
-      previous,
-    )
-    this.notices.show(
-      `${verb}: ${entry.label}${entry.before.length > 1 ? ` (${entry.before.length} photos)` : ''}`,
-    )
   }
 }

@@ -102,8 +102,9 @@ public sealed class Analyzer(Catalog catalog, Events events, ILogger<Analyzer> l
 
         var done = 0;
         var folders = new HashSet<long>();
-        await Parallel.ForEachAsync(todo, new ParallelOptions { MaxDegreeOfParallelism = 2, CancellationToken = ct }, (t, _) =>
+        await Parallel.ForEachAsync(todo, new ParallelOptions { MaxDegreeOfParallelism = 2, CancellationToken = ct }, async (t, token) =>
         {
+            await Foreground.YieldAsync(token);
             try
             {
                 var m = Analyze(t.Path);
@@ -122,7 +123,6 @@ public sealed class Analyzer(Catalog catalog, Events events, ILogger<Analyzer> l
             }
             var n = Interlocked.Increment(ref done);
             if (n % 25 == 0 || n == todo.Count) events.Publish(new { type = "analysis", done = n, total = todo.Count });
-            return ValueTask.CompletedTask;
         });
         // Hints and bursts changed: the grid re-reads these folders.
         foreach (var folderId in folders) events.Publish(new { type = "photos", folderId });
