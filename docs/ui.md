@@ -150,8 +150,8 @@ out Lightroom's `\` for before/after.
 
 ## 8. Look and feel
 
-- **Dark by default** with neutral grays (no blue tint); a light theme for chrome only — the canvas around a photo
-  stays mid-gray in both.
+- **Dark by default** with exactly neutral grays (R = G = B, no blue tint); a light theme lightens the chrome —
+  the canvas around a photo stays a neutral gray in both (dark gray / mid gray). Tokens in `web/src/styles.css`.
 - Inter for UI, tabular figures for values; 13 px base; 4 px radius; lucide icons (as in yadbc).
 - Motion only for orientation (panel slide, grid ↔ photo zoom from the thumbnail), ≤150 ms, off with
   `prefers-reduced-motion`.

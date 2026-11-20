@@ -1,0 +1,84 @@
+using System.Net;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Velopack;
+using Yape.Host.Hosting;
+
+namespace Yape.Host;
+
+public static class Program
+{
+    // Photino (WebView2 on Windows) needs the UI thread to be STA, which top-level statements can't declare.
+    [STAThread]
+    public static void Main(string[] args)
+    {
+        // The installer's hooks (shortcuts on install, cleanup on uninstall) run the app with special
+        // arguments and exit here; a normal start passes straight through. Nothing to do when not installed.
+        VelopackApp.Build().Run();
+
+        // YAPE_HEADLESS=1: no window, serve on a fixed port and print the URL (for browser-based debugging).
+        // YAPE_DEV_URL=http://localhost:4200: the window loads `ng serve`, which proxies /api and /ws to us.
+        // 5189, not yadbc's 5179, so both can run in dev mode side by side.
+        var headless = Environment.GetEnvironmentVariable("YAPE_HEADLESS") == "1";
+        var devUrl = Environment.GetEnvironmentVariable("YAPE_DEV_URL")?.TrimEnd('/');
+        var fixedPort = int.TryParse(Environment.GetEnvironmentVariable("YAPE_PORT"), out var p) ? p
+            : headless || devUrl is not null ? 5189
+            : 0;
+
+        // The UI (wwwroot) resolves against the content root, which defaults to the working directory: a
+        // published / installed yape started from anywhere else (a taskbar pin, a terminal) would serve a
+        // blank page. Next to the exe when it's there; `dotnet run` keeps the project folder.
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+        {
+            Args = args,
+            ContentRootPath = Directory.Exists(Path.Combine(AppContext.BaseDirectory, "wwwroot")) ? AppContext.BaseDirectory : null,
+        });
+        // Loopback only, never 0.0.0.0: this process reads your photo folders.
+        builder.WebHost.UseKestrel(o => o.Listen(IPAddress.Loopback, fixedPort));
+        builder.Services.ConfigureHttpJsonOptions(o =>
+            o.SerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase)));
+        builder.Services.AddSingleton<LocalSecurity>();
+        builder.Services.AddSingleton<Updates>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<Updates>());
+
+        var app = builder.Build();
+
+        app.UseMiddleware<LocalSecurityMiddleware>();
+        app.UseWebSockets();
+        app.UseDefaultFiles();
+        app.UseStaticFiles();
+
+        app.MapGet("/api/ping", () => Results.Ok(new { ok = true }));
+        app.MapUiStateEndpoints();
+        app.MapUpdateEndpoints();
+        app.MapFallbackToFile("index.html");
+
+        app.Start();
+
+        var port = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses
+            .Select(a => new Uri(a).Port).First();
+        var security = app.Services.GetRequiredService<LocalSecurity>();
+        security.Port = port;
+
+        // The token travels in the URL fragment: never sent to the server, never logged, read once by the UI.
+        var url = $"{devUrl ?? $"http://127.0.0.1:{port}"}/#token={security.Token}";
+        var updates = app.Services.GetRequiredService<Updates>();
+
+        if (headless)
+        {
+            Console.WriteLine($"yape listening — open {url}");
+            app.WaitForShutdown();
+            app.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            updates.ApplyOnExit();
+            return;
+        }
+
+        DesktopWindow.Run(url);
+        app.StopAsync().GetAwaiter().GetResult();
+        app.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        // Last: a downloaded update is applied once this process has exited (and restarts it if asked).
+        updates.ApplyOnExit();
+    }
+}

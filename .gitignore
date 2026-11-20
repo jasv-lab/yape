@@ -15,3 +15,6 @@ dist/
 
 # Local sample photos for development — never committed
 dev/photos/
+
+# Angular CLI cache
+.angular/

@@ -1,0 +1,85 @@
+name: App release
+
+# Tag v1.2.3 → a GitHub release v1.2.3 with the Windows installer (dev/package-windows.ps1) and the Linux
+# AppImage (dev/package-linux.sh), each with its Velopack update feed (releases.win.json / .linux.json).
+# Unsigned for now (SmartScreen asks once); yadbc's workflow shows how SignPath signing slots in.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    name: Windows installer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Version
+        shell: pwsh
+        run: "'VERSION=' + $env:GITHUB_REF_NAME.TrimStart('v') >> $env:GITHUB_ENV"
+      - name: Build the installer
+        shell: pwsh
+        run: ./dev/package-windows.ps1 -Version $env:VERSION
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-windows
+          path: dist/release/*
+
+  linux:
+    name: Linux AppImage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build the AppImage
+        run: ./dev/package-linux.sh "${GITHUB_REF_NAME#v}"
+      # Headless (no web view needed): the AppImage starts, serves its UI and knows it's installed (updates on).
+      - name: Smoke test
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+          YAPE_HEADLESS: '1'
+          YAPE_PORT: '5189'
+          YAPE_DATA_DIR: ${{ runner.temp }}/yape
+        run: |
+          dist/release/yape.AppImage > "$RUNNER_TEMP/yape.log" 2>&1 &
+          for i in $(seq 1 60); do grep -q 'token=' "$RUNNER_TEMP/yape.log" && break; sleep 1; done
+          token=$(grep -o 'token=[0-9a-f]*' "$RUNNER_TEMP/yape.log" | cut -d= -f2)
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5189/)" = 200
+          curl -sf -H "X-Yape-Token: $token" http://127.0.0.1:5189/api/update | grep -q '"enabled":true'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-linux
+          path: dist/release/*
+
+  release:
+    name: GitHub release
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist/release
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$GITHUB_REF_NAME" dist/release/* --title "yape ${GITHUB_REF_NAME#v}" --generate-notes
