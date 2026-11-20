@@ -24,7 +24,7 @@ import { MarksBadges } from './marks-badges'
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [Icon, MarksBadges],
   host: {
-    class: 'absolute inset-0 z-10 flex flex-col bg-canvas outline-none',
+    class: 'absolute inset-0 z-10 flex flex-col bg-canvas focus-container',
     tabindex: '0',
     '(keydown)': 'onKey($event)',
   },

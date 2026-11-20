@@ -31,6 +31,12 @@ import { Notices, NoticesHost } from './ui/notices'
  * The window: top bar, sidebar, the main area (Grid now; Photo view and the Edit panel with the Library
  * and Develop modules) and the status bar. Layout per docs/ui.md §2.
  */
+/** What a history entry reopens: a photo, or a survey of these photos. */
+type Overlay =
+  { mode: 'photo'; startId: number } | { mode: 'survey'; ids: number[]; start: number | null; title: string }
+
+const STATE_KEY = 'yape'
+
 @Component({
   selector: 'app-root',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -38,6 +44,8 @@ import { Notices, NoticesHost } from './ui/notices'
   host: {
     class: 'flex h-full flex-col',
     '(window:keydown)': 'commands.handleKey($event)',
+    '(window:popstate)': 'onPopState($event)',
+    '(window:mouseup)': 'onMouseUp($event)',
   },
   template: `
     <header class="flex h-10 shrink-0 items-center gap-2 border-b border-line bg-bg px-2">
@@ -160,6 +168,8 @@ export class App {
   protected readonly noFilters = NO_FILTERS
   /** What's in front: the grid, one photo, or several side by side (docs/ui.md §2). */
   protected readonly mode = signal<'grid' | 'photo' | 'survey'>('grid')
+  /** The photo to focus in the grid when an overlay closes (the one you were looking at). */
+  private lastSeen: number | null = null
   protected readonly photoStart = signal<number | null>(null)
   private readonly surveyIds = signal<number[]>([])
   protected readonly surveyStart = signal<number | null>(null)
@@ -220,26 +230,70 @@ export class App {
   }
 
   protected openSingle(p: Photo) {
-    this.photoStart.set(p.id)
-    this.mode.set('photo')
+    this.open({ mode: 'photo', startId: p.id })
   }
 
   private openSurvey(ids: number[], start: number | null, title: string) {
-    this.surveyIds.set(ids)
-    this.surveyStart.set(start)
-    this.surveyTitle.set(title)
-    this.mode.set('survey')
+    this.open({ mode: 'survey', ids, start, title })
   }
 
-  /** Back from the photo view or survey, with the grid's focus on the photo you were looking at. */
+  /**
+   * Opening a photo or a survey is a history entry, so browser back / forward (Alt+←/→, the mouse's back
+   * and forward buttons) move between them and the grid, like pages. A survey's entry is updated with the
+   * tile in focus before a photo opens from it, so coming back lands on that tile.
+   */
+  private open(overlay: Overlay) {
+    const current = history.state?.[STATE_KEY] as Overlay | undefined
+    const tile = this.survey()?.focused()?.id
+    if (current?.mode === 'survey' && tile !== undefined)
+      history.replaceState({ [STATE_KEY]: { ...current, start: tile } }, '')
+    history.pushState({ [STATE_KEY]: overlay }, '')
+    this.show(overlay)
+  }
+
+  /** Esc / the grid button in a photo view or survey: one step back, as the browser's back would. */
   protected backToGrid(id: number | null) {
-    this.mode.set('grid')
-    queueMicrotask(() => {
-      const grid = this.grid()
-      if (!grid) return
-      if (id !== null) grid.focusPhoto(id)
-      grid.focusGrid()
-    })
+    this.lastSeen = id
+    if (history.state?.[STATE_KEY]) history.back()
+    else this.show(null)
+  }
+
+  /** Shows an overlay (or the grid) without touching history: from open(), and from back / forward. */
+  private show(overlay: Overlay | null) {
+    if (!overlay) {
+      const id = this.lastSeen ?? this.photoView()?.photo()?.id ?? this.survey()?.focused()?.id ?? null
+      this.lastSeen = null
+      this.mode.set('grid')
+      queueMicrotask(() => {
+        const grid = this.grid()
+        if (!grid) return
+        if (id !== null) grid.focusPhoto(id)
+        grid.focusGrid()
+      })
+    } else if (overlay.mode === 'photo') {
+      this.photoStart.set(overlay.startId)
+      this.mode.set('photo')
+    } else {
+      this.surveyIds.set(overlay.ids)
+      this.surveyStart.set(overlay.start)
+      this.surveyTitle.set(overlay.title)
+      this.mode.set('survey')
+    }
+  }
+
+  protected onPopState(e: PopStateEvent) {
+    this.show((e.state?.[STATE_KEY] as Overlay | undefined) ?? null)
+  }
+
+  /**
+   * The mouse's back / forward buttons, handled here rather than left to the web view: the same in a
+   * browser tab (headless dev) and in WebView2, and never leaving the app.
+   */
+  protected onMouseUp(e: MouseEvent) {
+    if (e.button !== 3 && e.button !== 4) return
+    e.preventDefault()
+    if (e.button === 3) history.back()
+    else history.forward()
   }
 
   private deleteRejected() {
@@ -307,6 +361,14 @@ export class App {
       )
     })
 
+    // Another folder picked in the sidebar while a photo or survey is open: that view is gone, show the grid.
+    effect(() => {
+      this.viewKey()
+      untracked(() => {
+        if (this.mode() !== 'grid') this.show(null)
+      })
+    })
+
     const inGrid = () => this.mode() === 'grid' && !!this.grid()
     this.commands.register(
       {
@@ -336,6 +398,21 @@ export class App {
           this.library.toggleBurst(p.burst!.id)
           queueMicrotask(() => this.grid()?.focusPhoto(p.id))
         },
+      },
+      {
+        id: 'nav.back',
+        label: 'Back',
+        group: 'View',
+        icon: 'back',
+        shortcut: 'Alt+ArrowLeft',
+        run: () => history.back(),
+      },
+      {
+        id: 'nav.forward',
+        label: 'Forward',
+        group: 'View',
+        shortcut: 'Alt+ArrowRight',
+        run: () => history.forward(),
       },
       {
         id: 'view.filmstrip',

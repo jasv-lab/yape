@@ -37,7 +37,7 @@ const WHEEL_STEP = 40
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [Icon],
   host: {
-    class: 'relative block min-h-0 flex-1 overflow-y-auto outline-none',
+    class: 'relative block min-h-0 flex-1 overflow-y-auto focus-container',
     tabindex: '0',
     role: 'grid',
     '[attr.aria-rowcount]': 'rowCount()',

@@ -100,7 +100,13 @@ textarea {
   user-select: text;
 }
 
-:focus-visible {
+/*
+ * Keyboard focus ring — except on the big focusable containers (grid, photo view, survey): they take focus so
+ * their keys work, and a frame around the whole photo area only distracts; their own cursor (the focused
+ * cell / tile) shows where you are. Unlayered, so Tailwind's outline-none (a layered utility) can't turn it
+ * off — hence the class.
+ */
+:focus-visible:not(.focus-container) {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }

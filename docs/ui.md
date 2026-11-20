@@ -88,7 +88,8 @@ apps aren't on Mobbin, so culling is designed from first principles). Reference 
   | 0–5 | stars (0 clears) |
   | 6–9 | color label red / yellow / green / blue; the same key again clears it (purple: palette) |
   | Ctrl+Z / Ctrl+Y | undo / redo a mark |
-  | Enter / Esc | open (photo view, or survey for a collapsed burst) / back to the grid |
+  | Enter / Esc | open (photo view, or survey for a collapsed burst) / one step back |
+  | Alt+← / Alt+→, mouse back / forward | back / forward between the grid, a survey and a photo, like pages |
   | Space or click | photo view: 100 % at the cursor (drag to pan); Esc / Space back to fit |
   | N | survey the selection side by side |
   | S | expand / collapse the burst in focus |
@@ -98,6 +99,9 @@ apps aren't on Mobbin, so culling is designed from first principles). Reference 
 - **Bursts** show as one cover with a count badge: the suggested frame (sharpest without blown highlights).
   S expands the burst in place; **Enter on a collapsed burst opens a survey of its frames** with the suggestion
   in focus — mark them there (P on the keeper, X on the rest), Enter one to see it large.
+- **History:** opening a photo or a survey is a history entry, so back / forward (keys, mouse buttons) walk
+  grid ⇄ survey ⇄ photo; Esc is the same as back. Back from a photo opened in a survey returns to that tile;
+  back to the grid lands on the photo you were looking at.
 - **Survey** (N, or a burst): the photos tiled as large as they fit. Rejected tiles dim but stay, so an undo
   doesn't reshuffle them. (A separate 2-up Compare with locked zoom is left for later; survey covers it.)
 - **Photo view:** the 1600 px thumbnail at once, the full file for 100 % (TIFFs rendered once to a full-size
