@@ -13,6 +13,7 @@ import {
 } from '@angular/core'
 import { UiState } from '../core/ui-state'
 import { Library, Photo } from '../library/library'
+import { exifLine } from '../library/photo-text'
 import { Icon } from '../ui/icon'
 import { MarksBadges } from './marks-badges'
 
@@ -226,19 +227,7 @@ export class PhotoView {
     this.go(this.index() + 1)
   }
 
-  protected exif(p: Photo): string {
-    return [
-      p.takenAt?.replace('T', ' '),
-      p.camera,
-      p.lens,
-      p.exposure && `${p.exposure} s`,
-      p.aperture && `f/${p.aperture}`,
-      p.iso && `ISO ${p.iso}`,
-      p.focalLength && `${p.focalLength} mm`,
-    ]
-      .filter(Boolean)
-      .join(' · ')
-  }
+  protected readonly exif = exifLine
 
   protected onKey(e: KeyboardEvent) {
     if (e.ctrlKey || e.altKey || e.metaKey) return

@@ -30,6 +30,17 @@
   --pick: #e8e8e8;
   --reject: #ff7a59;
   --star: #f5c542;
+  /* Pill fills: flat colors with a dark or light label chosen for contrast — they sit on photos too. */
+  --pill-accent: #8ab8ff;
+  --pill-accent-fg: #0a2350;
+  --pill-warn: #f2c063;
+  --pill-warn-fg: #3a2600;
+  --pill-reject: #ff8a6b;
+  --pill-reject-fg: #3d0f00;
+  --pill-pick: #ececec;
+  --pill-pick-fg: #161616;
+  --pill-neutral: rgb(24 24 24 / 0.78);
+  --pill-neutral-fg: #ececec;
 }
 
 :root[data-theme='light'] {
@@ -52,6 +63,16 @@
   --pick: #1a1a1a;
   --reject: #c2410c;
   --star: #c98a00;
+  --pill-accent: #cfe0ff;
+  --pill-accent-fg: #0b3a8c;
+  --pill-warn: #ffe2a8;
+  --pill-warn-fg: #5a3b00;
+  --pill-reject: #ffd2c2;
+  --pill-reject-fg: #8a2500;
+  --pill-pick: #1f1f1f;
+  --pill-pick-fg: #ffffff;
+  --pill-neutral: rgb(24 24 24 / 0.78);
+  --pill-neutral-fg: #ececec;
 }
 
 @theme inline {
@@ -216,4 +237,62 @@ textarea {
   height: 1px;
   margin: 4px 6px;
   background: var(--border);
+}
+
+/*
+ * Pills (Material 3 chips, flattened): fully rounded, one flat fill, no border or shadow. For tags on a photo
+ * and in headers — suggested, hints, stars, flags, a burst's count. `pill-sm` on the grid's small cells.
+ */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  background: var(--pill-neutral);
+  color: var(--pill-neutral-fg);
+}
+.pill-sm {
+  height: 18px;
+  padding: 0 7px;
+  font-size: 10.5px;
+}
+/* Icon-only pill (a flag): a circle. */
+.pill-icon {
+  width: 20px;
+  padding: 0;
+  justify-content: center;
+}
+.pill-sm.pill-icon {
+  width: 18px;
+}
+.pill-accent {
+  background: var(--pill-accent);
+  color: var(--pill-accent-fg);
+}
+.pill-warn {
+  background: var(--pill-warn);
+  color: var(--pill-warn-fg);
+}
+.pill-reject {
+  background: var(--pill-reject);
+  color: var(--pill-reject-fg);
+}
+.pill-pick {
+  background: var(--pill-pick);
+  color: var(--pill-pick-fg);
+}
+.pill-stars {
+  color: var(--star);
+  letter-spacing: 1px;
+}
+/* In a header (on the app's own background) the neutral pill is tonal rather than a dark scrim. */
+.pill-tonal {
+  background: var(--bg-selected);
+  color: var(--fg);
 }

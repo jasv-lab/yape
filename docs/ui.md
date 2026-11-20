@@ -105,7 +105,9 @@ apps aren't on Mobbin, so culling is designed from first principles). Reference 
 - **Survey** (N, or a burst): the photos tiled as large as they fit. Rejected tiles dim but stay, so an undo
   doesn't reshuffle them. (A separate 2-up Compare with locked zoom is left for later; survey covers it.)
 - **Photo view:** the 1600 px thumbnail at once, the full file for 100 % (TIFFs rendered once to a full-size
-  JPEG and cached), neighbours preloaded; header with name and EXIF, marks and hints; filmstrip below.
+  JPEG and cached), neighbours preloaded; header with name and EXIF, marks and hints; filmstrip below. The
+  survey's header shows the same for the tile in focus. A file without EXIF (exports and edits from other
+  tools often have none) says so instead of showing a blank.
 - **Quality hints** are small badges (soft, clipped, dark; eyes closed later) and the Hints chip — they never
   flag anything on their own. **While any filter is on, bursts don't collapse**: the "soft" filter is there to
   find every soft frame, not one per burst.
@@ -172,6 +174,10 @@ out Lightroom's `\` for before/after.
 - Motion only for orientation (panel slide, grid ↔ photo zoom from the thumbnail), ≤150 ms, off with
   `prefers-reduced-motion`.
 - Tooltips after 400 ms with the shortcut from the registry ("Pick · P").
+- **Tags are pills** (Material 3 chips, flattened): fully rounded, one flat fill, no border — *suggested* in
+  the accent, hints (*soft*, *clipped*, *dark*) amber, pick / reject as small round icon pills, stars and a
+  burst's count on a dark scrim over photos, tonal in headers. Classes `pill`, `pill-sm`, `pill-icon`,
+  `pill-accent` / `-warn` / `-reject` / `-pick` / `-tonal` in `web/src/styles.css`.
 
 ## 9. Keyboard map (globals)
 

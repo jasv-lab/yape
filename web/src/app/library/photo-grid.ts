@@ -13,6 +13,7 @@ import {
   signal,
   untracked,
 } from '@angular/core'
+import { HINT_TEXT } from '../culling/marks-badges'
 import { Icon } from '../ui/icon'
 import { Library, Photo } from './library'
 
@@ -67,28 +68,41 @@ const WHEEL_STEP = 40
           @if (p.flag !== 0 || p.label) {
             <div class="marks top">
               @if (p.flag > 0) {
-                <span class="pick" title="Picked"><y-icon name="flag" [size]="12" /></span>
+                <span class="pill pill-sm pill-icon pill-pick" title="Picked"
+                  ><y-icon name="flag" [size]="11"
+                /></span>
               } @else if (p.flag < 0) {
-                <span class="reject" title="Rejected"><y-icon name="x" [size]="12" /></span>
+                <span class="pill pill-sm pill-icon pill-reject" title="Rejected"
+                  ><y-icon name="x" [size]="11"
+                /></span>
               }
               <span class="flex-1"></span>
               @if (p.label) {
-                <span class="label" [attr.data-label]="p.label" [title]="p.label + ' label'"></span>
+                <span
+                  class="pill pill-sm pill-icon label"
+                  [attr.data-label]="p.label"
+                  [title]="p.label + ' label'"
+                ></span>
               }
             </div>
           }
-          @if (p.rating || p.hints.length || (p.burst && !expanded().has(p.burst.id))) {
+          @if (p.rating || p.hints.length || isCover(p)) {
             <div class="marks bottom">
               @if (p.rating) {
-                <span class="stars" [title]="p.rating + ' stars'">{{ '★'.repeat(p.rating) }}</span>
+                <span class="pill pill-sm pill-stars" [title]="p.rating + ' stars'">{{
+                  '★'.repeat(p.rating)
+                }}</span>
               }
               @for (h of p.hints; track h) {
-                <span class="hint" [title]="hintText[h]">{{ h }}</span>
+                <span class="pill pill-sm pill-warn" [title]="hintText[h]">{{ h }}</span>
               }
               <span class="flex-1"></span>
-              @if (p.burst && !expanded().has(p.burst.id)) {
-                <span class="stack" [title]="'Burst of ' + p.burst.size + ' — S expands, Enter compares'">
-                  <y-icon name="collection" [size]="11" />{{ p.burst.size }}
+              @if (isCover(p)) {
+                <span
+                  class="pill pill-sm"
+                  [title]="'Burst of ' + p.burst!.size + ' — S expands, Enter shows them side by side'"
+                >
+                  <y-icon name="collection" [size]="11" />{{ p.burst!.size }}
                 </span>
               }
             </div>
@@ -149,49 +163,25 @@ const WHEEL_STEP = 40
     .marks.bottom {
       bottom: 6px;
     }
-    .marks > span:not(.flex-1) {
-      display: inline-flex;
-      align-items: center;
-      gap: 2px;
-      padding: 2px 4px;
-      border-radius: 3px;
-      background: rgb(0 0 0 / 0.55);
-      color: #eee;
-    }
-    .pick {
-      color: #fff !important;
-    }
-    .reject {
-      color: var(--reject) !important;
-    }
-    .stars {
-      color: var(--star) !important;
-      letter-spacing: 1px;
-    }
-    .hint {
-      color: #f5b740 !important;
-    }
     .label {
-      width: 10px;
-      height: 10px;
-      padding: 0 !important;
-      border-radius: 50% !important;
-      border: 1px solid rgb(0 0 0 / 0.5);
+      width: 14px;
+      height: 14px;
+      box-shadow: 0 0 0 1.5px rgb(255 255 255 / 0.85);
     }
     .label[data-label='Red'] {
-      background: #e5484d !important;
+      background: #e5484d;
     }
     .label[data-label='Yellow'] {
-      background: #f5d90a !important;
+      background: #f5d90a;
     }
     .label[data-label='Green'] {
-      background: #46a758 !important;
+      background: #46a758;
     }
     .label[data-label='Blue'] {
-      background: #3e63dd !important;
+      background: #3e63dd;
     }
     .label[data-label='Purple'] {
-      background: #8e4ec6 !important;
+      background: #8e4ec6;
     }
   `,
 })
@@ -208,11 +198,7 @@ export class PhotoGrid {
   /** Ctrl+wheel: one step larger (1) or smaller (-1). The parent owns the size. */
   readonly zoom = output<1 | -1>()
 
-  protected readonly hintText: Record<string, string> = {
-    soft: 'Softer than the sharpest frame of its burst',
-    clipped: 'Blown highlights',
-    dark: 'Crushed shadows',
-  }
+  protected readonly hintText = HINT_TEXT
 
   protected readonly scrollTop = signal(0)
   private readonly width = signal(0)
@@ -347,6 +333,11 @@ export class PhotoGrid {
   /** Auto-advance after a mark. */
   advance() {
     this.focusAt(this.focusIndex() + 1)
+  }
+
+  /** A collapsed burst's cover, standing in for its frames (not while a filter shows every frame). */
+  protected isCover(p: Photo): boolean {
+    return !!p.burst && !this.library.filtering() && !this.expanded().has(p.burst.id)
   }
 
   focusGrid() {

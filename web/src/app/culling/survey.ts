@@ -11,6 +11,7 @@ import {
   untracked,
 } from '@angular/core'
 import { Library, Photo } from '../library/library'
+import { exifLine } from '../library/photo-text'
 import { Icon } from '../ui/icon'
 import { MarksBadges } from './marks-badges'
 
@@ -34,12 +35,15 @@ import { MarksBadges } from './marks-badges'
         <y-icon name="grid" [size]="15" />
       </button>
       <span class="font-medium">{{ title() }}</span>
-      <span class="text-muted">{{ focused()?.name }}</span>
+      @if (focused(); as p) {
+        <span class="text-fg">{{ p.name }}</span>
+        <span class="min-w-0 truncate text-muted">{{ exif(p) }}</span>
+      }
       <span class="flex-1"></span>
       @if (focused(); as p) {
         <y-marks-badges [photo]="p" />
       }
-      <span class="text-faint">←/→ move · P X 0–5 mark · Enter open · Esc back</span>
+      <span class="shrink-0 text-faint">←/→ · P X 0–5 · Enter · Esc</span>
     </div>
     <div
       class="tiles min-h-0 flex-1"
@@ -55,7 +59,7 @@ import { MarksBadges } from './marks-badges'
         >
           <img [src]="library.thumbUrl(p, 1600)" [alt]="p.name" draggable="false" />
           @if (p.burst?.best && p.burst!.size > 1) {
-            <span class="badge">suggested</span>
+            <span class="badge pill pill-accent">suggested</span>
           }
         </div>
       }
@@ -91,13 +95,8 @@ import { MarksBadges } from './marks-badges'
     }
     .badge {
       position: absolute;
-      left: 10px;
-      top: 10px;
-      padding: 2px 6px;
-      border-radius: 3px;
-      background: rgb(0 0 0 / 0.55);
-      color: var(--accent);
-      font-size: 11px;
+      left: 12px;
+      top: 12px;
     }
   `,
 })
@@ -111,6 +110,7 @@ export class Survey {
   readonly close = output<Photo | null>()
   readonly open = output<Photo>()
 
+  protected readonly exif = exifLine
   readonly index = signal(0)
   readonly focused = computed(() => this.photos()[this.index()] ?? null)
   /** Columns so the tiles come out roughly the shape of a 3:2 photo in this window. */
