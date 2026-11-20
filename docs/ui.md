@@ -1,0 +1,189 @@
+# yape — UI and interaction design (draft v0)
+
+Simplicity is the brief: few screens, one panel at a time, nothing that's only on a toolbar, keyboard first,
+the photo as large as possible. Patterns come from a look at editors on Mobbin (VSCO, Google Photos, Halide,
+Canva, Adobe Express, Telegram, Air, Cosmos, Visual Electric — Lightroom, Capture One and dedicated culling
+apps aren't on Mobbin, so culling is designed from first principles). Reference screens are listed at the end.
+
+## 1. Principles
+
+- **Two views and a panel**, not modules: **Grid** and **Photo** (Enter / Esc between them). Editing is the
+  right-hand panel of the Photo view, not a separate "Develop" mode — you can flag, rate and edit without
+  switching context.
+- **The photo is the UI.** Chrome is thin, neutral gray and gets out of the way; the surround of a photo is always
+  neutral (never tinted, never pure black or white), because surround color skews how you judge color and
+  exposure. The accent color lives on controls only.
+- **One command registry** (from yadbc): every action has an id, label, shortcut and `when` check, and the
+  palette, context menus, the few visible buttons and tooltips all render from it. Nothing is reachable only
+  from one place. The MCP tools sit on the same services.
+- **Actions appear when they apply.** Batch actions show in a floating bar only while something is selected;
+  edit sections show values only when changed; a look's Amount slider exists only while a look is applied.
+- **Never lose work, never block.** Every change is undoable (Ctrl+Z, including Claude's), there are no Save
+  buttons, and background jobs (thumbnails, metrics, stitching, export) report in the status bar, never modally.
+
+## 2. Layout
+
+```
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ ‹ Trips / 2026 Iceland        [ Search or command…  Ctrl+K ]    Claude ● 12 ↶ │  top bar 40px
+├────────┬─────────────────────────────────────────────────────────────────────┤
+│ Folders│ ⚑ Picked ▾  ★≥3 ▾  #tag ▾  Edited ▾  Date ▾   Save filter   ▭▭ ─●─  │  chip bar
+│  …     │ ┌────┐┌────┐┌────┐┌────┐┌────┐┌────┐                              │
+│Collect.│ │    ││ 3  ││    ││    ││    ││    │   grid (virtualized,          │
+│  …     │ └────┘└────┘└────┘└────┘└────┘└────┘   stacks show a count)        │
+│Smart   │ ┌────┐┌────┐ …                                                     │
+│  …     │                                                                       │
+│        │          ╭── 4 selected · Tag · Stitch · Export · Compare ── ✕ ──╮   │  only with a selection
+├────────┴─────────────────────────────────────────────────────────────────────┤
+│ 812 photos · 34 picked · 120 rejected      thumbnails 640/812 ▕███░▏   ⓘ     │  status bar 24px
+└──────────────────────────────────────────────────────────────────────────────┘
+```
+
+- **Sidebar** (Ctrl+B toggles): Folders, Collections, Smart filters. Narrow, collapses entirely.
+- **Chip bar** above the grid (Air's pattern): Flag, Stars, Label, Tag, Edited, Date, Camera; each chip opens a
+  small popover; active chips show their value with ×. **Save filter** turns the current chips into a smart
+  filter. Thumbnail size slider at the right. No filter sidebar.
+- **Grid:** our own virtualized grid (like yadbc's results grid), square cells, the photo letterboxed on neutral
+  gray. Overlays only on hover or when set: stars, flag, color label dot, stack count, quality badge (soft /
+  clipped), edited mark, "Claude touched this" dot that fades after a while.
+
+### Photo view
+
+```
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ ‹ Grid   IMG_4182.jpg  ★★★★☆ ⚑            [ Ctrl+K ]          Info  Edit    │
+├────────────────────────────────────────────────────────────┬─────────────────┤
+│                                                            │ Auto            │
+│                                                            │ Look            │
+│                      the photo                             │  ▢▢▢▢ Amount 70 │
+│                                                            │ ▾ Light       ↺ │
+│                                                            │   Exposure +0.3 │
+│                                                            │   Contrast   ─  │
+│                                                            │ ▸ Color         │
+│                                                            │ ▸ Detail        │
+│                                                            │ ▸ Effects       │
+│                                                            │ ▸ Crop          │
+│                                                            │ histogram       │
+├────────────────────────────────────────────────────────────┴─────────────────┤
+│ ▢ ▢ ▢ ▣ ▢ ▢ ▢ ▢ ▢ ▢ ▢   filmstrip (F toggles)                                │
+└──────────────────────────────────────────────────────────────────────────────┘
+```
+
+- Right panel has two tabs, **Info** (EXIF, tags, collections, history) and **Edit**; Tab hides the panel
+  entirely for a clean view. Culling only needs the photo, so the panel starts hidden until you open Edit (E).
+- **Compare** (C): two photos side by side, zoom/pan locked together; arrows change the right-hand candidate, the
+  left one is the "select". **Survey** (N): the selection tiled to fit, flagging removes a tile.
+
+## 3. Culling
+
+- **Keys** (single letters, no modifiers):
+
+  | Key | Action |
+  |---|---|
+  | ← → (↑ ↓ in grid) | move |
+  | P / X / U | pick / reject / unflag |
+  | 0–5 | stars (0 clears) |
+  | 6–9 | color labels |
+  | Enter / Esc | Photo view / back to Grid |
+  | Space | toggle 100 % zoom at the cursor (Photo); quick look (Grid) |
+  | C / N | compare / survey |
+  | S | expand / collapse the stack |
+  | Shift+P / Shift+X | flag and stay (no auto-advance) |
+
+- **Auto-advance** after a flag or rating, on by default (Caps Lock-style toggle in the palette and status bar).
+- **Bursts** show as one cover with a count; S opens the stack in place. The cover is the best-of-burst
+  suggestion (badge "suggested"); Enter on a stack opens Compare with the suggestion as the select.
+- **Quality hints** are small badges (soft, clipped, eyes closed later) and a chip in the filter bar
+  ("Hints: soft") — they never flag anything on their own.
+- Reject is a flag, not a delete. Rejected photos dim in the grid; *Delete rejected…* is a palette command with a
+  count and a recycle-bin confirmation.
+
+**Czech keyboard:** the digit row types `+ěščřžýáíé` without Shift. Digit shortcuts match on the physical key
+(`KeyboardEvent.code` = `Digit3`), letters on the typed character (`key` = `p`), so both work on QWERTY and
+QWERTZ. As in yadbc: **no Ctrl+Alt shortcuts** (that's AltGr on Czech) and no keys that need AltGr — which rules
+out Lightroom's `\` for before/after.
+
+## 4. Edit panel
+
+- **Order** (top to bottom = the order you'd work in): **Auto** button · **Look** · Light · Color · Detail ·
+  Effects · Crop. Sections collapse and remember their state; Light is open by default.
+  - Light: Exposure, Contrast, Highlights, Shadows, Whites, Blacks, Curve (collapsed sub-part).
+  - Color: Temp, Tint, Vibrance, Saturation, per-hue mixer (collapsed sub-part).
+  - Detail: Clarity, Texture, Sharpening.
+  - Effects: Vignette, Grain.
+- **Sliders** (Visual Electric / Telegram): label left, value small and gray on the same row; the value turns
+  accent-colored when not neutral, so you see at a glance what's been touched. Bipolar sliders fill from the
+  center. Temp, Tint and Saturation tracks show their color gradient. Double-click a slider or its label resets
+  it; each section header has a ↺ that appears only when the section has changes. Click the value to type one;
+  ↑/↓ nudge it while hovered, Shift for ×10.
+- **Look picker:** a grid of live thumbnails of *this* photo through each look (rendered small and cached), tabs
+  Favorites · All · Recent. Picking one shows a single **Amount** slider (0–100) right under the grid (VSCO,
+  Google Photos). Hover previews a look on the main photo without applying it.
+- **Before/after:** hold **B** to see the original; Shift+B toggles a split view with a draggable divider.
+- **Copy / paste edits:** Ctrl+Shift+C / Ctrl+Shift+V with a small checklist of sections; or select photos in the
+  Grid and *Paste edits* from the floating bar. *Sync* from the selection's first photo is the same command.
+- **Presets:** the palette and the Look picker's "Presets" tab; *Save current as preset…* asks for name and
+  which sections to include.
+- **Histogram** at the panel bottom; clicking it toggles the clipping overlay (also J).
+
+## 5. Crop
+
+- **Crop** opens in place (R): rule-of-thirds overlay while dragging, the rest of the image dimmed. Aspect ratios
+  in the panel (Original, 1:1, 4:5, 3:2, 16:9, Free); **X** swaps orientation. A straighten dial sits under the
+  photo (Telegram), with **Auto** (level the horizon) and rotate 90° buttons. Enter applies, Esc cancels.
+
+## 6. Export
+
+- Ctrl+Shift+E (the photo or the selection) opens a small dialog (Recraft-like): **preset** list on top, then
+  format (JPEG / TIFF 16-bit), quality, long edge, color space, destination folder. Metadata, sharpening,
+  filename template and watermark sit behind *More*. One Export button; progress in the status bar, a toast with
+  *Show in folder* at the end.
+- Ctrl+E exports again with the last preset, no dialog.
+
+## 7. Claude (MCP) in the UI
+
+- A **Claude pill** in the top bar appears only while Claude is connected: a dot that pulses while it works, a
+  count of changes this session, and ↶ to undo its last tool call. Clicking it opens the history filtered to
+  Claude's changes, grouped per tool call ("rated 34 photos", "applied *Warm Fade* to 6").
+- What Claude changes shows up live in the grid, with the fading "touched" dot.
+- When Claude renders previews or contact sheets, nothing pops up in the window; you only see committed changes.
+
+## 8. Look and feel
+
+- **Dark by default** with neutral grays (no blue tint); a light theme for chrome only — the canvas around a photo
+  stays mid-gray in both.
+- Inter for UI, tabular figures for values; 13 px base; 4 px radius; lucide icons (as in yadbc).
+- Motion only for orientation (panel slide, grid ↔ photo zoom from the thumbnail), ≤150 ms, off with
+  `prefers-reduced-motion`.
+- Tooltips after 400 ms with the shortcut from the registry ("Pick · P").
+
+## 9. Keyboard map (globals)
+
+| Action | Key |
+|---|---|
+| Command palette / search | Ctrl+K |
+| Toggle sidebar / panel / filmstrip | Ctrl+B / Tab / F |
+| Edit panel / Info panel | E / I |
+| Crop | R |
+| Before (hold) / split | B / Shift+B |
+| Clipping overlay | J |
+| Copy / paste edits | Ctrl+Shift+C / Ctrl+Shift+V |
+| Export… / export again | Ctrl+Shift+E / Ctrl+E |
+| Undo / redo | Ctrl+Z / Ctrl+Y |
+| Zoom fit / 100 % | Ctrl+0 / Ctrl+1 |
+
+No browser-reserved keys (Ctrl+W/T/N/Tab, Ctrl+Shift+J/I/C outside the editor's own handler) — the window is
+Photino, but staying off them keeps `YAPE_HEADLESS` debugging in a browser workable.
+
+## 10. References (Mobbin)
+
+- Filter chips + saved searches — Air: https://mobbin.com/screens/746740ff-0fe1-4ec3-bcb3-350951c7c424
+- Selection-only action bar — Cosmos: https://mobbin.com/screens/ca5fc71d-56ce-4486-934a-586bbbefa500
+- Collapsible slider sections with per-section reset — Visual Electric: https://mobbin.com/screens/29d6ce22-b621-499f-abf7-757955a18a2c
+- Auto at the top, center-filled sliders — Canva: https://mobbin.com/screens/49e77586-4ecb-4b2e-9496-7ae7ddcfab72
+- Changed values highlighted — Telegram web: https://mobbin.com/screens/13087df5-e5d4-45cc-8d93-018664fa19d5
+- Grouped sliders with colored tracks — Adobe Express: https://mobbin.com/screens/01ac3574-a26c-414b-bbfc-0de2172a6316
+- Look thumbnails + strength — VSCO: https://mobbin.com/screens/e6aa14d1-453c-476f-9d84-a699915b04b0 · https://mobbin.com/screens/df9557ce-8461-4c68-a07f-823919f788ca
+- Single amount slider under a filter — Google Photos: https://mobbin.com/screens/e6c1b745-80eb-4d5f-bd5b-166418ff8acb
+- Crop with straighten dial — Telegram web: https://mobbin.com/screens/2d0c3414-06cf-4bf3-8f76-2fe6ad823e7e
+- Minimal export — Recraft: https://mobbin.com/screens/2651be4e-6a5d-4aa7-be5f-ae456be8333c

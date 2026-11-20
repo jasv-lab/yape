@@ -1,0 +1,17 @@
+# .NET
+bin/
+obj/
+*.user
+.vs/
+
+# Angular build output lands in the host's wwwroot
+src/Yape.Host/wwwroot/
+
+# Node
+node_modules/
+
+# Installer builds
+dist/
+
+# Local sample photos for development — never committed
+dev/photos/
