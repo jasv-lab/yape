@@ -29,12 +29,38 @@
     <PackageReference Include="Meziantou.Framework.Win32.CredentialManager" Version="3.0.5" />
     <PackageReference Include="MetadataExtractor" Version="2.9.3" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.15" />
-    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" />
     <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.3.0" />
     <PackageReference Include="NetVips" Version="3.2.0" />
     <PackageReference Include="NetVips.Native" Version="8.18.7" />
     <PackageReference Include="Photino.NET" Version="4.0.16" />
     <PackageReference Include="Velopack" Version="1.2.161" />
+  </ItemGroup>
+
+  <!--
+    AI masks (Ai/AiMasks.cs). Windows gets the DirectML build (any DirectX 12 GPU; it includes the CPU provider
+    too, the fallback); elsewhere the CPU build. Chosen by the target runtime when there is one (packaging
+    publishes win-x64 / linux-x64), else by the machine building. Both pinned to 1.24.4, the last DirectML
+    release (Microsoft moved it to maintenance in favour of Windows ML), so every platform runs the same API.
+  -->
+  <PropertyGroup>
+    <YapeDirectML Condition="'$(RuntimeIdentifier)' != ''">$([System.Text.RegularExpressions.Regex]::IsMatch('$(RuntimeIdentifier)', '^win'))</YapeDirectML>
+    <YapeDirectML Condition="'$(RuntimeIdentifier)' == ''">$([MSBuild]::IsOSPlatform('Windows'))</YapeDirectML>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.ML.OnnxRuntime.DirectML" Version="1.24.4" Condition="'$(YapeDirectML)' == 'true'" />
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.24.4" Condition="'$(YapeDirectML)' != 'true'" />
+  </ItemGroup>
+  <!--
+    DirectML's own targets copy DirectML.dll only when PlatformTarget is x64 (a `-r win-x64` publish); a plain
+    AnyCPU dev build would otherwise load the older copy in System32. So: always the package's x64 DLL, never its
+    debug layer or symbols.
+  -->
+  <PropertyGroup Condition="'$(YapeDirectML)' == 'true'">
+    <Microsoft_AI_DirectML_SkipDebugLayerCopy>true</Microsoft_AI_DirectML_SkipDebugLayerCopy>
+    <Microsoft_AI_DirectML_SkipLibraryCopy>true</Microsoft_AI_DirectML_SkipLibraryCopy>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(YapeDirectML)' == 'true' AND '$(Microsoft_AI_DirectML_Bin_Dir_Windows_x64)' != ''">
+    <Content Include="$(Microsoft_AI_DirectML_Bin_Dir_Windows_x64)\DirectML.dll" Link="DirectML.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

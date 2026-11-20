@@ -217,8 +217,14 @@ SHA-256, into `%LocalAppData%\yape\models` (next to the cache, not in it):
 - sky: **U²-Net sky segmentation** (JianyuanWang/skyseg, from xiongzhu666/Sky-Segmentation-and-Post-processing,
   176 MB, 320² input; its first of seven outputs is already a probability — VGGT stretches it min–max, which turns a
   photo without sky into a full-strength mask of noise, so we don't) — the file VGGT uses.
-Inference: ONNX Runtime, CPU execution provider (cross-platform; DirectML would be Windows-only — later, as a
-startup choice). The upright original is squeezed to the model's square and ImageNet-normalized (both models'
+Inference: ONNX Runtime 1.24.4 — on Windows the DirectML build (GPU, any DirectX 12 adapter; the last DirectML
+release, Microsoft moved it to maintenance in favour of Windows ML), elsewhere the CPU build; both pinned to the
+same version (`Yape.Host.csproj` picks by target runtime). Per model, from measurements on an Intel Arc iGPU
+(Core Ultra 9 185H): **sky on the GPU** (0.13–0.28 s vs 0.5–2.4 s on the CPU, masks identical within 1/255;
+the very first session start compiles shaders once, ~1 min, then ~1 s), **subject on the CPU** (8–15 s: on the
+GPU, DirectML hung the device on one of BiRefNet's fused nodes — DXGI_ERROR_DEVICE_HUNG, a display driver
+reset). A model that fails on the GPU writes `{model}.cpu-only` and is never tried there again.
+`YAPE_AI_GPU=1` tries every model on the GPU, `YAPE_AI_CPU=1` none (for other hardware). The upright original is squeezed to the model's square and ImageNet-normalized (both models'
 upstream preprocessing). The result (`AiMaskMap`, 0–255) is a grid over the **upright original**, cached as
 `cache/masks/{fingerprint}-{model}.png` and a dozen in memory; `MaskField` maps render px → crop → straightening
 → quarter turns back to it, so turning, straightening or re-cropping never recomputes a mask (tested against
@@ -227,7 +233,8 @@ libvips' own straightening). A mask is made once per photo, when it's added (`PO
 simply has no effect. The UI's tint for AI masks comes from `/img/mask` (the browser can't run the model).
 MCP: `subject` / `sky` masks in `edit_photos` / `render_preview`; masks are made before saving; a missing model
 is an error telling Claude to ask the user (yape never downloads hundreds of MB on Claude's say-so).
-Not yet: edge refinement (guided filter against the photo — the 320² sky map is soft at full size), GPU.
+Not yet: edge refinement (guided filter against the photo — the 320² sky map is soft at full size); the subject
+model on the GPU (an fp16 BiRefNet, or Windows ML, might avoid the hang).
 
 The plan, of which the rest is still to come:
 - **In the recipe**, like everything else: a list of `{ mask, adjustments }`, where adjustments is the same
@@ -361,7 +368,7 @@ command registry + Ctrl+K and keyboard first, as in yadbc.
 | Stitching, metrics, later faces | **OpenCvSharp4** | the stitcher is the hard part and OpenCV's is good |
 | EXIF / XMP read | **MetadataExtractor** | pure .NET |
 | XMP sidecar write | own small writer (`System.Xml`) | the fields are few and fixed; no native XMP toolkit needed |
-| AI masks (subject, sky); later CLIP, faces | **ONNX Runtime** (Microsoft.ML.OnnxRuntime, CPU) | local, no cloud; models downloaded on first use |
+| AI masks (subject, sky); later CLIP, faces | **ONNX Runtime** 1.24.4 (DirectML build on Windows, CPU build elsewhere) | local, no cloud; models downloaded on first use |
 
 ### Cross-platform audit (Windows first, Linux later)
 
@@ -372,7 +379,7 @@ command registry + Ctrl+K and keyboard first, as in yadbc.
 | OpenCvSharp4 | `runtime.win` package | runtime packages are built per distro | **risk**: may need building OpenCV ourselves or shipping it inside the AppImage; check when stitching starts |
 | MCP token store | Credential Manager | `secret-tool` | yadbc's `SecretStore`, copied |
 | Recycle bin for *Delete rejected* | Shell API (`SHFileOperation`) | freedesktop Trash spec (`~/.local/share/Trash`) | **OS-specific, unavoidable**; small `ITrash` with two implementations |
-| ONNX GPU acceleration | DirectML execution provider | CPU (or CUDA) provider | **DirectML is Windows-only**; the provider is a startup choice, the code is the same |
+| ONNX GPU acceleration | DirectML execution provider (in use, sky model) | CPU provider | **DirectML is Windows-only**: a different package per target runtime, same managed API and code; falls back to the CPU at runtime |
 | Display color management | WebView2 (Chromium) maps previews to the monitor's ICC profile | WebKitGTK may not | previews are sRGB-tagged JPEGs either way; wide-gamut accuracy on Linux is best-effort |
 | File watching | `FileSystemWatcher` | same, over inotify (watch limits on big trees) | fall back to rescan-on-focus |
 

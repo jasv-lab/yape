@@ -46,7 +46,54 @@ public sealed class AiMasks(ILogger<AiMasks> log, string? cacheDir = null)
     readonly ConcurrentDictionary<string, AiMaskMap> _memory = new();
     readonly ConcurrentQueue<string> _order = new();
     readonly ConcurrentDictionary<string, object> _computing = new();
-    readonly ConcurrentDictionary<string, Lazy<InferenceSession>> _sessions = new();
+    readonly ConcurrentDictionary<string, Lazy<(InferenceSession Session, string Provider)>> _sessions = new();
+
+    static string CpuOnlyMarker(ModelInfo m) => ModelStore.PathOf(m) + ".cpu-only";
+
+    /// <summary>
+    /// The model's session, made once: on the GPU through DirectML where yape ships with it (Windows: any DirectX 12
+    /// GPU) and the model is known to work there, else — or if that can't start — on the CPU. A model that failed
+    /// on this GPU once is marked (`{model}.cpu-only` next to it) and never tried there again: a hung GPU resets
+    /// the display driver, which nobody should see twice. YAPE_AI_CPU=1 forces the CPU, YAPE_AI_GPU=1 tries every
+    /// model on the GPU (for testing other hardware).
+    /// </summary>
+    (InferenceSession Session, string Provider) Session(ModelInfo model) =>
+        _sessions.GetOrAdd(model.Id, _ => new Lazy<(InferenceSession, string)>(() =>
+        {
+            var path = ModelStore.PathOf(model);
+            var tryGpu = (model.Gpu || Environment.GetEnvironmentVariable("YAPE_AI_GPU") == "1")
+                         && Environment.GetEnvironmentVariable("YAPE_AI_CPU") != "1"
+                         && !File.Exists(CpuOnlyMarker(model));
+            if (tryGpu)
+            {
+                var gpu = new Microsoft.ML.OnnxRuntime.SessionOptions
+                {
+                    GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
+                    // What the DirectML provider requires.
+                    EnableMemoryPattern = false,
+                    ExecutionMode = ExecutionMode.ORT_SEQUENTIAL,
+                };
+                try
+                {
+                    gpu.AppendExecutionProvider_DML(0);
+                    return (new InferenceSession(path, gpu), "DirectML");
+                }
+                catch (Exception e) when (e is OnnxRuntimeException or EntryPointNotFoundException or DllNotFoundException)
+                {
+                    // The CPU-only build (Linux), or no usable GPU.
+                    log.LogInformation("DirectML isn't available ({Reason}); {Model} runs on the CPU", e.Message, model.Id);
+                }
+                finally
+                {
+                    gpu.Dispose();
+                }
+            }
+            using var cpu = new Microsoft.ML.OnnxRuntime.SessionOptions { GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL };
+            // ONNX Runtime's default (a thread per core) measured best on a hybrid 16-core laptop; this is for trying.
+            if (int.TryParse(Environment.GetEnvironmentVariable("YAPE_AI_THREADS"), out var threads) && threads > 0)
+                cpu.IntraOpNumThreads = threads;
+            return (new InferenceSession(path, cpu), "CPU");
+        })).Value;
     readonly ConcurrentDictionary<string, SemaphoreSlim> _gates = new();
     const int KeepInMemory = 12;
 
@@ -128,21 +175,29 @@ public sealed class AiMasks(ILogger<AiMasks> log, string? cacheDir = null)
             }
 
         var tPrep = sw.ElapsedMilliseconds;
-        var session = _sessions.GetOrAdd(model.Id, _ => new Lazy<InferenceSession>(() =>
-        {
-            using var options = new Microsoft.ML.OnnxRuntime.SessionOptions { GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL };
-            // ONNX Runtime's default (a thread per core) measured best on a hybrid 16-core laptop; this is for trying.
-            if (int.TryParse(Environment.GetEnvironmentVariable("YAPE_AI_THREADS"), out var threads) && threads > 0)
-                options.IntraOpNumThreads = threads;
-            return new InferenceSession(ModelStore.PathOf(model), options);
-        })).Value;
         var gate = _gates.GetOrAdd(model.Id, _ => new SemaphoreSlim(1));
         gate.Wait();
         try
         {
+            var (session, provider) = Session(model);
             var name = session.InputMetadata.Keys.First();
             var tLoad = sw.ElapsedMilliseconds;
-            using var results = session.Run([NamedOnnxValue.CreateFromTensor(name, input)]);
+            IDisposableReadOnlyCollection<DisposableNamedOnnxValue> run;
+            try
+            {
+                run = session.Run([NamedOnnxValue.CreateFromTensor(name, input)]);
+            }
+            catch (OnnxRuntimeException e) when (provider == "DirectML")
+            {
+                // A GPU that can't (driver, memory): this model goes on the CPU from now on.
+                log.LogWarning(e, "{Model} failed on DirectML; using the CPU", model.Id);
+                try { File.WriteAllText(CpuOnlyMarker(model), $"{DateTime.UtcNow:O} {e.Message}"); } catch (IOException) { }
+                _sessions.TryRemove(model.Id, out var old);
+                if (old is { IsValueCreated: true }) old.Value.Session.Dispose();
+                (session, provider) = Session(model);
+                run = session.Run([NamedOnnxValue.CreateFromTensor(name, input)]);
+            }
+            using var results = run;
             var tRun = sw.ElapsedMilliseconds;
             // The first output is the final mask: U²-Net (sky) has seven — the fused one first, then the coarser
             // side outputs it was trained with (VGGT reads the first too); this BiRefNet export has just the one.
@@ -157,8 +212,8 @@ public sealed class AiMasks(ILogger<AiMasks> log, string? cacheDir = null)
             else
                 for (var i = 0; i < data.Length; i++)
                     data[i] = (byte)Math.Clamp((int)(values[i] * 255 + 0.5f), 0, 255);
-            log.LogInformation("{Model}: prepare {Prep} ms, session {Load} ms, run {Run} ms, output {Out} ms (raw {Lo:0.###} to {Hi:0.###})",
-                model.Id, tPrep, tLoad - tPrep, tRun - tLoad, sw.ElapsedMilliseconds - tRun, values.Min(), values.Max());
+            log.LogInformation("{Model} on {Provider}: prepare {Prep} ms, session {Load} ms, run {Run} ms, output {Out} ms (raw {Lo:0.###} to {Hi:0.###})",
+                model.Id, provider, tPrep, tLoad - tPrep, tRun - tLoad, sw.ElapsedMilliseconds - tRun, values.Min(), values.Max());
             return new AiMaskMap(data, ow, oh);
         }
         finally

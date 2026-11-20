@@ -21,7 +21,9 @@ public sealed record ModelInfo(
     /// <summary>The square input the model takes (the photo is squeezed to it, as upstream does).</summary>
     int Input,
     /// <summary>"sigmoid": the output is logits; "probability": it's 0…1 already.</summary>
-    string Output);
+    string Output,
+    /// <summary>Tried on the GPU (DirectML, Windows) — only where that was seen to work.</summary>
+    bool Gpu);
 
 public sealed record ModelStatus(string Id, string Name, long Size, string License, string Source, bool Ready, long? Downloading);
 
@@ -33,13 +35,15 @@ public sealed class ModelStore(Events events, ILogger<ModelStore> log)
         new("birefnet-lite", "Subject (BiRefNet lite)", "birefnet-lite.onnx",
             "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/de15b22ba131738a16dff04aab8bdf8dc32e3ac1/onnx/model.onnx",
             224_005_088, "5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333",
-            "MIT", "github.com/ZhengPeng7/BiRefNet", 1024, "sigmoid"),
+            // CPU only: on an Intel Arc iGPU, DirectML hung the device on one of BiRefNet's fused nodes
+            // (DXGI_ERROR_DEVICE_HUNG — Windows resets the GPU driver). YAPE_AI_GPU=1 tries it anyway.
+            "MIT", "github.com/ZhengPeng7/BiRefNet", 1024, "sigmoid", Gpu: false),
         new("skyseg", "Sky (U²-Net sky segmentation)", "skyseg.onnx",
             "https://huggingface.co/JianyuanWang/skyseg/resolve/3ba8c6df1d9ba9ff26f637c7ba9568ac11a9aa7f/skyseg.onnx",
             175_997_079, "ab9c34c64c3d821220a2886a4a06da4642ffa14d5b30e8d5339056a089aa1d39",
             // VGGT stretches this output min–max; but it's a probability already, and stretching turns a photo
             // without sky (max 0.006) into a full-strength mask of noise.
-            "MIT", "github.com/xiongzhu666/Sky-Segmentation-and-Post-processing", 320, "probability"),
+            "MIT", "github.com/xiongzhu666/Sky-Segmentation-and-Post-processing", 320, "probability", Gpu: true),
     ];
 
     /// <summary>Which model draws which AI mask kind.</summary>
