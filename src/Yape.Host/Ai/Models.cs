@@ -32,12 +32,13 @@ public sealed class ModelStore(Events events, ILogger<ModelStore> log)
 {
     public static readonly ModelInfo[] All =
     [
-        new("birefnet-lite", "Subject (BiRefNet lite)", "birefnet-lite.onnx",
-            "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/de15b22ba131738a16dff04aab8bdf8dc32e3ac1/onnx/model.onnx",
-            224_005_088, "5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333",
-            // CPU only: on an Intel Arc iGPU, DirectML hung the device on one of BiRefNet's fused nodes
-            // (DXGI_ERROR_DEVICE_HUNG — Windows resets the GPU driver). YAPE_AI_GPU=1 tries it anyway.
-            "MIT", "github.com/ZhengPeng7/BiRefNet", 1024, "sigmoid", Gpu: false),
+        // BiRefNet lite in half precision. Measured on an Intel Arc iGPU (DirectML): 1.4–1.6 s a photo, where the
+        // fp32 export hung the device (DXGI_ERROR_DEVICE_HUNG); on the CPU the same 9–14 s as fp32; masks within
+        // a few levels of fp32's, on edges. So one subject model for every machine, and half the download.
+        new("birefnet-lite-fp16", "Subject (BiRefNet lite)", "birefnet-lite-fp16.onnx",
+            "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/de15b22ba131738a16dff04aab8bdf8dc32e3ac1/onnx/model_fp16.onnx",
+            114_538_221, "d39b897ceb16ae654c1731f3dba0cf9b368d9cae74b5a57459b455cc8bfec402",
+            "MIT", "github.com/ZhengPeng7/BiRefNet", 1024, "sigmoid", Gpu: true),
         new("skyseg", "Sky (U²-Net sky segmentation)", "skyseg.onnx",
             "https://huggingface.co/JianyuanWang/skyseg/resolve/3ba8c6df1d9ba9ff26f637c7ba9568ac11a9aa7f/skyseg.onnx",
             175_997_079, "ab9c34c64c3d821220a2886a4a06da4642ffa14d5b30e8d5339056a089aa1d39",
@@ -49,8 +50,8 @@ public sealed class ModelStore(Events events, ILogger<ModelStore> log)
     /// <summary>Which model draws which AI mask kind.</summary>
     public static ModelInfo ForKind(string kind) => kind switch
     {
-        Develop.Mask.Subject => All[0],
-        Develop.Mask.Sky => All[1],
+        Develop.Mask.Subject => Get("birefnet-lite-fp16")!,
+        Develop.Mask.Sky => Get("skyseg")!,
         _ => throw new ArgumentException($"No model for '{kind}'."),
     };
 

@@ -586,8 +586,8 @@ export class Develop {
     const id = this.photoId()
     if (id === null || this.maskBusy()) return
     const kind = which === 'sky' ? 'sky' : 'subject'
-    // Measured on a laptop CPU: the sky model takes a moment, the subject model 10–15 s.
-    this.maskBusy.set(which === 'sky' ? 'Finding the sky…' : 'Finding the subject… (10–15 s)')
+    // Measured on a laptop: sky well under a second; subject ~2 s on the GPU, 10–15 s on a CPU.
+    this.maskBusy.set(which === 'sky' ? 'Finding the sky…' : 'Finding the subject…')
     this.aiModels.prepare(id, kind).subscribe((ok) => {
       this.maskBusy.set(null)
       if (!ok || this.photoId() !== id) return

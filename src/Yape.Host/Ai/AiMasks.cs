@@ -48,6 +48,25 @@ public sealed class AiMasks(ILogger<AiMasks> log, string? cacheDir = null)
     readonly ConcurrentDictionary<string, object> _computing = new();
     readonly ConcurrentDictionary<string, Lazy<(InferenceSession Session, string Provider)>> _sessions = new();
 
+    /// <summary>The input as the model takes it: float, or half floats for an fp16 export.</summary>
+    static NamedOnnxValue Input(InferenceSession session, string name, DenseTensor<float> input)
+    {
+        if (session.InputMetadata[name].ElementType != typeof(Float16)) return NamedOnnxValue.CreateFromTensor(name, input);
+        var half = new DenseTensor<Float16>(input.Dimensions);
+        var src = input.Buffer.Span;
+        var dst = half.Buffer.Span;
+        for (var i = 0; i < src.Length; i++) dst[i] = (Float16)src[i];
+        return NamedOnnxValue.CreateFromTensor(name, half);
+    }
+
+    static (float[] Values, int[] Dims) Output(DisposableNamedOnnxValue value)
+    {
+        if (value.Value is Tensor<Float16> half)
+            return (half.ToArray().Select(h => (float)h).ToArray(), half.Dimensions.ToArray());
+        var t = value.AsTensor<float>();
+        return (t.ToArray(), t.Dimensions.ToArray());
+    }
+
     static string CpuOnlyMarker(ModelInfo m) => ModelStore.PathOf(m) + ".cpu-only";
 
     /// <summary>
@@ -185,7 +204,7 @@ public sealed class AiMasks(ILogger<AiMasks> log, string? cacheDir = null)
             IDisposableReadOnlyCollection<DisposableNamedOnnxValue> run;
             try
             {
-                run = session.Run([NamedOnnxValue.CreateFromTensor(name, input)]);
+                run = session.Run([Input(session, name, input)]);
             }
             catch (OnnxRuntimeException e) when (provider == "DirectML")
             {
@@ -195,16 +214,14 @@ public sealed class AiMasks(ILogger<AiMasks> log, string? cacheDir = null)
                 _sessions.TryRemove(model.Id, out var old);
                 if (old is { IsValueCreated: true }) old.Value.Session.Dispose();
                 (session, provider) = Session(model);
-                run = session.Run([NamedOnnxValue.CreateFromTensor(name, input)]);
+                run = session.Run([Input(session, name, input)]);
             }
             using var results = run;
             var tRun = sw.ElapsedMilliseconds;
             // The first output is the final mask: U²-Net (sky) has seven — the fused one first, then the coarser
             // side outputs it was trained with (VGGT reads the first too); this BiRefNet export has just the one.
-            var output = results.First().AsTensor<float>();
-            var dims = output.Dimensions.ToArray();
+            var (values, dims) = Output(results.First());
             var (oh, ow) = (dims[^2], dims[^1]);
-            var values = output.ToArray();
             var data = new byte[ow * oh];
             if (model.Output == "sigmoid")
                 for (var i = 0; i < data.Length; i++)

@@ -213,18 +213,26 @@ and keys validated.
 carry no geometry. Models (`Ai/Models.cs`), both MIT (checked against the upstream repos, not just the hub tags),
 downloaded on first use only after the user says yes, from URLs pinned to one upstream commit, verified by
 SHA-256, into `%LocalAppData%\yape\models` (next to the cache, not in it):
-- subject: **BiRefNet lite** (onnx-community/BiRefNet_lite-ONNX, fp32, 224 MB, 1024² input, sigmoid output);
+- subject: **BiRefNet lite, fp16** (onnx-community/BiRefNet_lite-ONNX `model_fp16.onnx`, 114 MB, 1024² input,
+  sigmoid output) — one model for GPU and CPU (see below why not fp32);
 - sky: **U²-Net sky segmentation** (JianyuanWang/skyseg, from xiongzhu666/Sky-Segmentation-and-Post-processing,
   176 MB, 320² input; its first of seven outputs is already a probability — VGGT stretches it min–max, which turns a
   photo without sky into a full-strength mask of noise, so we don't) — the file VGGT uses.
 Inference: ONNX Runtime 1.24.4 — on Windows the DirectML build (GPU, any DirectX 12 adapter; the last DirectML
 release, Microsoft moved it to maintenance in favour of Windows ML), elsewhere the CPU build; both pinned to the
-same version (`Yape.Host.csproj` picks by target runtime). Per model, from measurements on an Intel Arc iGPU
-(Core Ultra 9 185H): **sky on the GPU** (0.13–0.28 s vs 0.5–2.4 s on the CPU, masks identical within 1/255;
-the very first session start compiles shaders once, ~1 min, then ~1 s), **subject on the CPU** (8–15 s: on the
-GPU, DirectML hung the device on one of BiRefNet's fused nodes — DXGI_ERROR_DEVICE_HUNG, a display driver
-reset). A model that fails on the GPU writes `{model}.cpu-only` and is never tried there again.
-`YAPE_AI_GPU=1` tries every model on the GPU, `YAPE_AI_CPU=1` none (for other hardware). The upright original is squeezed to the model's square and ImageNet-normalized (both models'
+same version (`Yape.Host.csproj` picks by target runtime). Measured on an Intel Arc iGPU (Core Ultra 9 185H):
+
+| | CPU | DirectML |
+|---|---|---|
+| sky (320²) | 0.5–2.4 s | ~0.1 s |
+| subject, fp32 | 8–15 s | hung the device (DXGI_ERROR_DEVICE_HUNG in a fused node: a display driver reset) |
+| subject, fp16 | 9–14 s | 1.2–1.4 s |
+
+fp16 masks match fp32's within a few levels (≤ 0.17 % of pixels differ by more than 8/255, on edges), and fp16
+runs on the CPU as fast as fp32 — so fp16 is the only subject model. Each process's first run is a warmup
+(~5 s); the very first session on a machine compiles shaders (up to ~1 min), cached by the driver after. A model
+that fails on the GPU writes `{model}.cpu-only` and is never tried there again (a hang resets the display driver;
+nobody should see that twice). `YAPE_AI_GPU=1` tries every model on the GPU, `YAPE_AI_CPU=1` none (for other hardware). The upright original is squeezed to the model's square and ImageNet-normalized (both models'
 upstream preprocessing). The result (`AiMaskMap`, 0–255) is a grid over the **upright original**, cached as
 `cache/masks/{fingerprint}-{model}.png` and a dozen in memory; `MaskField` maps render px → crop → straightening
 → quarter turns back to it, so turning, straightening or re-cropping never recomputes a mask (tested against
@@ -233,8 +241,7 @@ libvips' own straightening). A mask is made once per photo, when it's added (`PO
 simply has no effect. The UI's tint for AI masks comes from `/img/mask` (the browser can't run the model).
 MCP: `subject` / `sky` masks in `edit_photos` / `render_preview`; masks are made before saving; a missing model
 is an error telling Claude to ask the user (yape never downloads hundreds of MB on Claude's say-so).
-Not yet: edge refinement (guided filter against the photo — the 320² sky map is soft at full size); the subject
-model on the GPU (an fp16 BiRefNet, or Windows ML, might avoid the hang).
+Not yet: edge refinement (guided filter against the photo — the 320² sky map is soft at full size).
 
 The plan, of which the rest is still to come:
 - **In the recipe**, like everything else: a list of `{ mask, adjustments }`, where adjustments is the same
