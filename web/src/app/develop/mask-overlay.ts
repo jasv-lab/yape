@@ -7,9 +7,11 @@ import {
   inject,
   input,
   signal,
+  untracked,
   viewChild,
 } from '@angular/core'
-import { Develop, Mask, maskAlpha, Rect } from './develop'
+import { withToken } from '../core/token'
+import { Develop, isAiMask, Mask, maskAlpha, Rect } from './develop'
 
 type Handle = 'center' | 'u' | 'v' | 'rotate' | 'start' | 'end'
 
@@ -41,7 +43,17 @@ const TINT_STEP = 3
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'pointer-events-none absolute inset-0 z-[2]' },
   template: `
-    <canvas #tint class="absolute inset-0 h-full w-full" [class.hidden]="!showTint()"></canvas>
+    <canvas #tint class="absolute inset-0 h-full w-full" [class.hidden]="!showTint() || !!aiTint()"></canvas>
+    @if (aiTint(); as url) {
+      <!-- AI masks can't be computed here: the backend draws their tint (Ai/AiEndpoints.cs /img/mask). -->
+      <img
+        [src]="url"
+        alt=""
+        draggable="false"
+        class="absolute inset-0 h-full w-full"
+        [class.hidden]="!showTint()"
+      />
+    }
     @if (shape(); as s) {
       <svg class="absolute inset-0 h-full w-full overflow-visible" [attr.viewBox]="'0 0 ' + w() + ' ' + h()">
         @if (s.kind === 'radial') {
@@ -150,7 +162,30 @@ export class MaskOverlay {
 
   private readonly canvas = viewChild.required<ElementRef<HTMLCanvasElement>>('tint')
   private readonly drag = signal<Drag | null>(null)
-  protected readonly showTint = computed(() => this.develop.maskTint() || this.drag() !== null)
+  /** A moment of tint when an AI mask is picked: there are no handles to show where it is. */
+  private readonly flash = signal(false)
+  protected readonly showTint = computed(
+    () => this.develop.maskTint() || this.drag() !== null || this.flash(),
+  )
+
+  /**
+   * An AI mask's tint image: only what moves it is in the URL (the geometry and the mask's kind and invert),
+   * so slider changes don't reload it.
+   */
+  protected readonly aiTint = computed(() => {
+    const m = this.develop.activeMask()
+    const id = this.develop.photoId()
+    if (!m || !isAiMask(m) || id === null) return null
+    const r = this.develop.recipe()
+    const geometry = {
+      rotate: r.rotate,
+      angle: r.angle,
+      crop: r.crop,
+      masks: [{ kind: m.kind, invert: m.invert }],
+    }
+    const size = Math.min(1024, Math.round(Math.max(this.w(), this.h()) * devicePixelRatio))
+    return withToken(`/img/mask/${id}/0?s=${size}&r=${encodeURIComponent(JSON.stringify(geometry))}`)
+  })
 
   protected readonly titles: Record<Handle, string> = {
     center: 'Drag to move',
@@ -178,7 +213,7 @@ export class MaskOverlay {
   /** The mask in box px, with where its handles are. */
   protected readonly shape = computed(() => {
     const m = this.develop.activeMask()
-    if (!m || !this.w() || !this.h()) return null
+    if (!m || isAiMask(m) || !this.w() || !this.h()) return null
     const c = this.crop()
     if (m.kind === 'radial') {
       const { x: cx, y: cy } = this.toBox(m.cx ?? 0.5, m.cy ?? 0.5)
@@ -227,12 +262,27 @@ export class MaskOverlay {
   })
 
   constructor() {
+    let flashTimer: ReturnType<typeof setTimeout> | undefined
+    // Keyed by which mask is picked (not its sliders), so moving a slider doesn't flash it again.
+    const picked = computed(() => {
+      const m = this.develop.activeMask()
+      return m && isAiMask(m) ? `${this.develop.selectedMask()}:${m.kind}:${m.invert}` : null
+    })
+    effect(() => {
+      if (!picked()) return
+      untracked(() => {
+        this.flash.set(true)
+        clearTimeout(flashTimer)
+        flashTimer = setTimeout(() => this.flash.set(false), 1600)
+      })
+    })
+
     // The tint: the mask's strength, red, at a third of the resolution (the canvas scales it up smoothly).
     effect(() => {
       const m = this.develop.activeMask()
       const show = this.showTint()
       const el = this.canvas().nativeElement
-      if (!m || !show) return
+      if (!m || !show || isAiMask(m)) return
       const w = this.w()
       const h = this.h()
       const c = this.crop()

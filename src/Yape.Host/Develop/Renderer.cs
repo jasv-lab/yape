@@ -60,7 +60,8 @@ public static class Renderer
     /// (Detail.cs), then grain — last, so it isn't sharpened. (libvips did the spatial part at first; its
     /// RGB → Lab → RGB round trips made a slider drag stutter.)
     /// </summary>
-    public static Pixels Apply(Pixels src, Recipe recipe, long seed, List<(string, double)>? timings = null, bool geometry = true)
+    public static Pixels Apply(Pixels src, Recipe recipe, long seed, List<(string, double)>? timings = null, bool geometry = true,
+        Func<string, Ai.AiMaskMap?>? ai = null)
     {
         if (recipe.IsNeutral) return src;
         var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -74,8 +75,12 @@ public static class Renderer
 
         var (w, h) = (src.Width, src.Height);
         var lut = ColorLut.Build(recipe);
+        // An AI mask whose map isn't there (no model yet) has no effect rather than failing the render.
         var masks = recipe.Masks?.Where(m => m.HasEffect)
-            .Select(m => new MaskField(m, ColorLut.Build(m.Over(recipe)), w, h, recipe.Crop)).ToArray();
+            .Select(m => m.Ai
+                ? ai?.Invoke(m.Kind) is { } map ? new MaskField(m, ColorLut.Build(m.Over(recipe)), w, h, recipe, map) : null
+                : new MaskField(m, ColorLut.Build(m.Over(recipe)), w, h, recipe))
+            .OfType<MaskField>().ToArray();
         Mark("lut-build");
         var dst = GC.AllocateUninitializedArray<ushort>(src.Data.Length);
         ColorPass(src.Data, dst, w, h, lut, recipe.Vignette / 100 * 0.6, masks);
@@ -136,7 +141,7 @@ public static class Renderer
     /// A finished render for a thumbnail, a full-size view or an export: decoded big enough that the crop
     /// comes out at `size` px on the long edge (0 = as big as it gets), the recipe applied, scaled down to fit.
     /// </summary>
-    public static Pixels Render(string path, Recipe recipe, int size, long seed)
+    public static Pixels Render(string path, Recipe recipe, int size, long seed, Func<string, Ai.AiMaskMap?>? ai = null)
     {
         var decode = size;
         if (size > 0 && recipe.HasGeometry)
@@ -146,7 +151,7 @@ public static class Renderer
             if (header.Contains("orientation") && header.Get("orientation") is int o && o >= 5) (w, h) = (h, w);
             decode = (int)Math.Ceiling(size * recipe.DecodeFactor(w, h));
         }
-        var px = Apply(Load(path, decode), recipe, seed);
+        var px = Apply(Load(path, decode), recipe, seed, ai: ai);
         return size > 0 && px.LongEdge > size ? Scale(px, size) : px;
     }
 
@@ -172,11 +177,15 @@ public static class Renderer
         // Radial: frame-px center, axes (unit vectors over the radii), the solid core's radius (1 = hard edge).
         readonly double _cx, _cy, _ux, _uy, _vx, _vy, _inner;
         readonly double _ox, _oy;
+        // AI: the map over the upright original, and the way back to it: frame size, straightening, quarter turns.
+        readonly Ai.AiMaskMap? _map;
+        readonly double _fw, _fh, _cos, _sin;
+        readonly int _rotate;
 
-        public MaskField(Mask m, ColorLut lut, int w, int h, CropRect? crop)
+        public MaskField(Mask m, ColorLut lut, int w, int h, Recipe recipe, Ai.AiMaskMap? map = null)
         {
             Lut = lut;
-            var c = crop ?? new CropRect(0, 0, 1, 1);
+            var c = recipe.Crop ?? new CropRect(0, 0, 1, 1);
             var fw = w / c.W;
             var fh = h / c.H;
             // Pixel (x, y) of the render, at its center, in frame px.
@@ -184,7 +193,15 @@ public static class Renderer
             _oy = c.Y * fh + 0.5;
             _linear = m.Kind == Mask.Linear;
             _invert = m.Invert;
-            if (_linear)
+            if (map is not null)
+            {
+                _map = map;
+                (_fw, _fh) = (fw, fh);
+                var a = recipe.Angle * Math.PI / 180;
+                (_cos, _sin) = (Math.Cos(a), Math.Sin(a));
+                _rotate = recipe.Rotate;
+            }
+            else if (_linear)
             {
                 double x1 = m.X1 * fw, y1 = m.Y1 * fh, dx = m.X2 * fw - x1, dy = m.Y2 * fh - y1;
                 var len2 = Math.Max(dx * dx + dy * dy, 1e-9);
@@ -211,7 +228,9 @@ public static class Renderer
         public float At(int x, int y)
         {
             double fx = _ox + x, fy = _oy + y, a;
-            if (_linear)
+            if (_map is not null)
+                a = _map.Sample(ToOriginal(fx, fy, out var v), v);
+            else if (_linear)
                 a = 1 - Smooth(_t0 + _tx * fx + _ty * fy);
             else
             {
@@ -221,6 +240,24 @@ public static class Renderer
                 a = r <= _inner ? 1 : 1 - Smooth((r - _inner) / (1 - _inner));
             }
             return (float)(_invert ? 1 - a : a);
+        }
+
+        /// <summary>
+        /// Frame px → fractions of the upright original: undo the straightening (the photo was turned clockwise
+        /// about the frame's center), then the quarter turns (Renderer.Geometry, backwards).
+        /// </summary>
+        double ToOriginal(double fx, double fy, out double v0)
+        {
+            double dx = fx - _fw / 2, dy = fy - _fh / 2;
+            var u = (_fw / 2 + dx * _cos + dy * _sin) / _fw;
+            var v = (_fh / 2 - dx * _sin + dy * _cos) / _fh;
+            switch (_rotate)
+            {
+                case 1: v0 = 1 - u; return v;
+                case 2: v0 = 1 - v; return 1 - u;
+                case 3: v0 = u; return 1 - v;
+                default: v0 = v; return u;
+            }
         }
 
         static double Smooth(double t)

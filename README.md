@@ -11,7 +11,7 @@ Status: library, culling and develop: folders, scanning, thumbnails, grid; pick 
 undo and XMP sidecars, bursts and hints, photo view and survey; an Edit panel with live preview (exposure, tone,
 white balance, color, clarity, sharpening, vignette, grain), 12 built-in looks plus your own .cube LUTs, Auto,
 histogram, crop / rotate / straighten, smooth zoom, full screen, copy/paste edits, export to JPEG or 16-bit TIFF;
-gradient and radial masks for local adjustments; an MCP server so Claude can cull (contact sheets of bursts), mark, edit and export, with its changes undoable.
+gradient, radial and AI (subject, background, sky) masks for local adjustments; an MCP server so Claude can cull (contact sheets of bursts), mark, edit and export, with its changes undoable.
 Next: collections, stitching. Design: [docs/design.md](docs/design.md) ·
 UI: [docs/ui.md](docs/ui.md).
 
@@ -78,5 +78,6 @@ works, a pill in yape's top bar counts its changes; ↶ undoes the latest.
 ## Privacy
 
 yape doesn't send anything anywhere. It reads the folders you add, writes XMP sidecars next to your photos and
-exports where you tell it to, and checks GitHub releases for updates. Its MCP server (off until you switch it on) listens
-on this machine only, for an AI client you connect yourself. No telemetry.
+exports where you tell it to, and checks GitHub releases for updates. AI masks download their model from
+Hugging Face once, when you say yes; the photos never leave your machine. Its MCP server (off until you switch
+it on) listens on this machine only, for an AI client you connect yourself. No telemetry.

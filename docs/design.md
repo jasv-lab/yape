@@ -209,6 +209,26 @@ up; one extra lookup per mask where α > 1/512 (≈ 12 ms for a 1024 px preview 
 α math (`maskAlpha`) for its tint. MCP: `masks` in `edit_photos` / `render_preview` replaces the list, with kind
 and keys validated.
 
+**Built (v2): AI masks — subject (and background = subject inverted) and sky.** `Mask.Kind` `subject` / `sky`
+carry no geometry. Models (`Ai/Models.cs`), both MIT (checked against the upstream repos, not just the hub tags),
+downloaded on first use only after the user says yes, from URLs pinned to one upstream commit, verified by
+SHA-256, into `%LocalAppData%\yape\models` (next to the cache, not in it):
+- subject: **BiRefNet lite** (onnx-community/BiRefNet_lite-ONNX, fp32, 224 MB, 1024² input, sigmoid output);
+- sky: **U²-Net sky segmentation** (JianyuanWang/skyseg, from xiongzhu666/Sky-Segmentation-and-Post-processing,
+  176 MB, 320² input; its first of seven outputs is already a probability — VGGT stretches it min–max, which turns a
+  photo without sky into a full-strength mask of noise, so we don't) — the file VGGT uses.
+Inference: ONNX Runtime, CPU execution provider (cross-platform; DirectML would be Windows-only — later, as a
+startup choice). The upright original is squeezed to the model's square and ImageNet-normalized (both models'
+upstream preprocessing). The result (`AiMaskMap`, 0–255) is a grid over the **upright original**, cached as
+`cache/masks/{fingerprint}-{model}.png` and a dozen in memory; `MaskField` maps render px → crop → straightening
+→ quarter turns back to it, so turning, straightening or re-cropping never recomputes a mask (tested against
+libvips' own straightening). A mask is made once per photo, when it's added (`POST /api/develop/{id}/masks/{kind}`:
+409 + the model when it needs downloading) or, for pasted edits, on the first render; a missing map (no model)
+simply has no effect. The UI's tint for AI masks comes from `/img/mask` (the browser can't run the model).
+MCP: `subject` / `sky` masks in `edit_photos` / `render_preview`; masks are made before saving; a missing model
+is an error telling Claude to ask the user (yape never downloads hundreds of MB on Claude's say-so).
+Not yet: edge refinement (guided filter against the photo — the 320² sky map is soft at full size), GPU.
+
 The plan, of which the rest is still to come:
 - **In the recipe**, like everything else: a list of `{ mask, adjustments }`, where adjustments is the same
   partial recipe as the global one (exposure, tone, WB, color, clarity, sharpening — not geometry or grain). No
@@ -341,7 +361,7 @@ command registry + Ctrl+K and keyboard first, as in yadbc.
 | Stitching, metrics, later faces | **OpenCvSharp4** | the stitcher is the hard part and OpenCV's is good |
 | EXIF / XMP read | **MetadataExtractor** | pure .NET |
 | XMP sidecar write | own small writer (`System.Xml`) | the fields are few and fixed; no native XMP toolkit needed |
-| Later: CLIP, faces | **ONNX Runtime** | local, no cloud |
+| AI masks (subject, sky); later CLIP, faces | **ONNX Runtime** (Microsoft.ML.OnnxRuntime, CPU) | local, no cloud; models downloaded on first use |
 
 ### Cross-platform audit (Windows first, Linux later)
 
@@ -393,6 +413,6 @@ logos, no claim of accuracy.
 4. Develop: recipe model, renderer + LUT compile, basic sliders, histogram, export.
 5. MCP: read + cull tools and contact sheets; then develop/export tools.
 6. Profiles & film sims, presets, Auto.
-7. Local adjustments: gradients and radial ✓; brush, range masks; then AI subject/sky masks and background blur.
+7. Local adjustments: gradients and radial ✓, AI subject/background/sky ✓; brush, range masks, edge refinement; background blur.
 8. Stitching.
 9. Tags/collections, then CLIP search.

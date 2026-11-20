@@ -22,6 +22,12 @@ public sealed record CropRect(double X, double Y, double W, double H);
 public sealed record Mask
 {
     public const string Linear = "linear", Radial = "radial";
+    /// <summary>AI masks (Ai/AiMasks.cs): drawn by a model from the photo itself; invert a subject for the background.</summary>
+    public const string Subject = "subject", Sky = "sky";
+    public static bool IsAi(string? kind) => kind is Subject or Sky;
+
+    [JsonIgnore]
+    public bool Ai => IsAi(Kind);
     public const int Max = 16;
 
     public string Kind { get; init; } = Radial;
@@ -87,9 +93,12 @@ public sealed record Mask
     {
         static double C(double v, double lo, double hi) => double.IsFinite(v) ? Math.Round(Math.Clamp(v, lo, hi), 4) : 0;
         static double S(double v, double lo = -100, double hi = 100) => double.IsFinite(v) ? Math.Round(Math.Clamp(v, lo, hi), 2) : 0;
-        var linear = Kind?.Trim().ToLowerInvariant() == Linear;
+        var kind = Kind?.Trim().ToLowerInvariant();
+        var linear = kind == Linear;
         var name = string.IsNullOrWhiteSpace(Name) ? null : Name.Trim()[..Math.Min(Name.Trim().Length, 60)];
-        var m = linear
+        var m = IsAi(kind)
+            ? new Mask { Kind = kind! }
+            : linear
             ? new Mask { Kind = Linear, X1 = C(X1, -1, 2), Y1 = C(Y1, -1, 2), X2 = C(X2, -1, 2), Y2 = C(Y2, -1, 2) }
             : new Mask
             {

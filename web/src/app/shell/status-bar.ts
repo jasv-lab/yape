@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core'
+import { AiModels } from '../core/ai-models'
 import { UiState } from '../core/ui-state'
 import { Updates } from '../core/updates'
 import { Library } from '../library/library'
@@ -42,6 +43,9 @@ import { Library } from '../library/library'
     @if (exporting(); as x) {
       <span>Exporting {{ x.done }} / {{ x.total }}</span>
     }
+    @if (aiModels.downloading(); as d) {
+      <span>Downloading {{ d.name }} · {{ ((d.done / d.total) * 100).toFixed(0) }}%</span>
+    }
     @if (library.thumbs(); as t) {
       <span>Thumbnails {{ t.done.toLocaleString() }} / {{ t.total.toLocaleString() }}</span>
     }
@@ -73,6 +77,7 @@ export class StatusBar {
   protected readonly updates = inject(Updates)
   protected readonly library = inject(Library)
   protected readonly ui = inject(UiState)
+  protected readonly aiModels = inject(AiModels)
 
   readonly selected = input(0)
   readonly exporting = input<{ done: number; total: number } | null>(null)

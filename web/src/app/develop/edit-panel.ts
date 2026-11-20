@@ -8,6 +8,7 @@ import {
   untracked,
   viewChild,
 } from '@angular/core'
+import { CdkMenu, CdkMenuItem, CdkMenuTrigger } from '@angular/cdk/menu'
 import { Commands } from '../core/commands'
 import { UiState } from '../core/ui-state'
 import { Icon } from '../ui/icon'
@@ -24,7 +25,7 @@ import { Slider } from './slider'
 @Component({
   selector: 'y-edit-panel',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Icon, Slider, HistogramView, LookPicker],
+  imports: [Icon, Slider, HistogramView, LookPicker, CdkMenu, CdkMenuItem, CdkMenuTrigger],
   styles: `
     .mask-row {
       cursor: default;
@@ -124,6 +125,27 @@ import { Slider } from './slider'
         >
           <y-icon name="radial" [size]="13" />
         </button>
+        <button
+          class="icon-btn h-6 w-6"
+          title="AI mask: subject, background or sky"
+          [disabled]="!!develop.maskBusy()"
+          [cdkMenuTriggerFor]="aiMenu"
+        >
+          <y-icon name="ai" [size]="13" />
+        </button>
+        <ng-template #aiMenu>
+          <div class="menu" cdkMenu>
+            <button class="menu-item" cdkMenuItem (cdkMenuItemTriggered)="develop.addAiMask('subject')">
+              Subject
+            </button>
+            <button class="menu-item" cdkMenuItem (cdkMenuItemTriggered)="develop.addAiMask('background')">
+              Background
+            </button>
+            <button class="menu-item" cdkMenuItem (cdkMenuItemTriggered)="develop.addAiMask('sky')">
+              Sky
+            </button>
+          </div>
+        </ng-template>
       </div>
       @if (!collapsed().has('masks')) {
         <div class="pb-2">
@@ -133,7 +155,7 @@ import { Slider } from './slider'
               [class.on]="develop.selectedMask() === i"
               (click)="select(i)"
             >
-              <y-icon [name]="m.kind === 'linear' ? 'gradient' : 'radial'" [size]="13" class="text-muted" />
+              <y-icon [name]="maskIcon(m)" [size]="13" class="text-muted" />
               <span class="min-w-0 flex-1 truncate">{{ maskName(m, i) }}</span>
               @if (develop.selectedMask() === i) {
                 <button
@@ -156,9 +178,16 @@ import { Slider } from './slider'
               }
             </div>
           } @empty {
-            <p class="px-3 py-1 text-[12px] leading-relaxed text-faint">
-              Adjust part of the photo: a gradient (M) for a sky or foreground, a radial (Shift+M) for a face
-              or a subject.
+            @if (!develop.maskBusy()) {
+              <p class="px-3 py-1 text-[12px] leading-relaxed text-faint">
+                Adjust part of the photo: a gradient (M) for a sky or foreground, a radial (Shift+M) for a
+                face, or let AI find the subject, the background or the sky.
+              </p>
+            }
+          }
+          @if (develop.maskBusy(); as busy) {
+            <p class="flex items-center gap-2 px-3 py-1 text-[12px] text-muted">
+              <y-icon name="loader" [size]="13" class="animate-spin" />{{ busy }}
             </p>
           }
 
@@ -245,8 +274,14 @@ export class EditPanel {
     this.develop.selectedMask.set(this.develop.selectedMask() === i ? null : i)
   }
 
+  protected maskIcon(m: Mask) {
+    return m.kind === 'linear' ? 'gradient' : m.kind === 'radial' ? 'radial' : 'ai'
+  }
+
   protected maskName(m: Mask, i: number) {
     if (m.name) return m.name
+    if (m.kind === 'subject') return m.invert ? 'Background' : 'Subject'
+    if (m.kind === 'sky') return m.invert ? 'Everything but the sky' : 'Sky'
     const same = this.masks()
       .slice(0, i + 1)
       .filter((x) => x.kind === m.kind).length

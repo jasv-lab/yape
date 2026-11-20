@@ -29,7 +29,7 @@ public static class DevelopEndpoints
         // A live preview of a recipe that isn't saved yet: the photo at `size` px (the stage's size; smaller
         // while a slider is dragged), and its histogram in a header so it arrives with the pixels.
         app.MapPost("/api/develop/{id:long}/preview", async (long id, PreviewRequest req, LibraryStore library, Proxies proxies,
-            HttpContext ctx) =>
+            Ai.AiMasks aiMasks, HttpContext ctx) =>
         {
             if (library.File(id) is not { } file) return Results.NotFound();
             Foreground.Touch();
@@ -45,7 +45,7 @@ public static class DevelopEndpoints
                 var gc0 = GC.CollectionCount(0);
                 var gc2 = GC.CollectionCount(2);
                 var parts = new List<(string, double)>();
-                var px = Renderer.Apply(src, recipeIn, id, parts, geometry: false);
+                var px = Renderer.Apply(src, recipeIn, id, parts, geometry: false, ai: k => aiMasks.Get(file.Path, file.Fingerprint, k));
                 var tRender = sw.Elapsed.TotalMilliseconds;
                 var bytes = Renderer.Jpeg(px, 85, optimize: false);
                 var tJpeg = sw.Elapsed.TotalMilliseconds;
@@ -74,7 +74,8 @@ public static class DevelopEndpoints
         // A look picker tile: the photo with its edit, through this look at full strength ("none": without one).
         // Small and quick (the proxy shrunk once and kept); everything it depends on is in the URL, so the
         // browser may keep it.
-        app.MapGet("/img/look/{id:long}/{look}", async (long id, string look, int? s, string? r, LibraryStore library, Proxies proxies, HttpContext ctx) =>
+        app.MapGet("/img/look/{id:long}/{look}", async (long id, string look, int? s, string? r, LibraryStore library, Proxies proxies,
+            Ai.AiMasks aiMasks, HttpContext ctx) =>
         {
             if (library.File(id) is not { } file) return Results.NotFound();
             var size = Math.Clamp(((s ?? 192) + 63) / 64 * 64, 64, 512);
@@ -82,7 +83,8 @@ public static class DevelopEndpoints
             var basis = Recipe.FromJson(r) ?? file.Recipe;
             var recipe = (basis with { Look = look == "none" ? null : look, LookAmount = null }).Clamped();
             var src = await proxies.GetAsync(file.Path, file.Fingerprint, size, recipe);
-            var jpeg = await Task.Run(() => Renderer.Jpeg(Renderer.Apply(src, recipe, id, geometry: false), 80, optimize: false), ctx.RequestAborted);
+            var jpeg = await Task.Run(() => Renderer.Jpeg(Renderer.Apply(src, recipe, id, geometry: false,
+                ai: k => aiMasks.Get(file.Path, file.Fingerprint, k)), 80, optimize: false), ctx.RequestAborted);
             ctx.Response.Headers.CacheControl = "private, max-age=31536000, immutable";
             return Results.File(jpeg, "image/jpeg");
         });

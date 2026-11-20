@@ -1,0 +1,125 @@
+using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using Yape.Host.Hosting;
+
+namespace Yape.Host.Ai;
+
+/// <summary>
+/// A segmentation model yape can use for AI masks (docs/design.md §6, *Local adjustments*). Downloaded on first
+/// use — never bundled — from a URL pinned to one upstream commit, and checked against its SHA-256, so what runs
+/// is exactly the file whose licence was checked.
+/// </summary>
+public sealed record ModelInfo(
+    string Id,
+    string Name,
+    string File,
+    string Url,
+    long Size,
+    string Sha256,
+    string License,
+    string Source,
+    /// <summary>The square input the model takes (the photo is squeezed to it, as upstream does).</summary>
+    int Input,
+    /// <summary>"sigmoid": the output is logits; "probability": it's 0…1 already.</summary>
+    string Output);
+
+public sealed record ModelStatus(string Id, string Name, long Size, string License, string Source, bool Ready, long? Downloading);
+
+/// <summary>The models, where they live (%LocalAppData%\yape\models), and downloading them with progress events.</summary>
+public sealed class ModelStore(Events events, ILogger<ModelStore> log)
+{
+    public static readonly ModelInfo[] All =
+    [
+        new("birefnet-lite", "Subject (BiRefNet lite)", "birefnet-lite.onnx",
+            "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/de15b22ba131738a16dff04aab8bdf8dc32e3ac1/onnx/model.onnx",
+            224_005_088, "5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333",
+            "MIT", "github.com/ZhengPeng7/BiRefNet", 1024, "sigmoid"),
+        new("skyseg", "Sky (U²-Net sky segmentation)", "skyseg.onnx",
+            "https://huggingface.co/JianyuanWang/skyseg/resolve/3ba8c6df1d9ba9ff26f637c7ba9568ac11a9aa7f/skyseg.onnx",
+            175_997_079, "ab9c34c64c3d821220a2886a4a06da4642ffa14d5b30e8d5339056a089aa1d39",
+            // VGGT stretches this output min–max; but it's a probability already, and stretching turns a photo
+            // without sky (max 0.006) into a full-strength mask of noise.
+            "MIT", "github.com/xiongzhu666/Sky-Segmentation-and-Post-processing", 320, "probability"),
+    ];
+
+    /// <summary>Which model draws which AI mask kind.</summary>
+    public static ModelInfo ForKind(string kind) => kind switch
+    {
+        Develop.Mask.Subject => All[0],
+        Develop.Mask.Sky => All[1],
+        _ => throw new ArgumentException($"No model for '{kind}'."),
+    };
+
+    public static ModelInfo? Get(string id) => All.FirstOrDefault(m => m.Id == id);
+
+    public static string Folder { get; } = Path.Combine(Path.GetDirectoryName(AppPaths.CacheDir)!, "models");
+
+    public static string PathOf(ModelInfo m) => Path.Combine(Folder, m.File);
+
+    public static bool IsReady(ModelInfo m) => File.Exists(PathOf(m));
+
+    static readonly HttpClient Http = new() { Timeout = Timeout.InfiniteTimeSpan };
+    readonly ConcurrentDictionary<string, (Task Task, long Done)> _downloads = new();
+
+    public IEnumerable<ModelStatus> Status() => All.Select(StatusOf);
+
+    public ModelStatus StatusOf(ModelInfo m) => new(m.Id, m.Name, m.Size, m.License, m.Source, IsReady(m),
+        _downloads.TryGetValue(m.Id, out var d) ? d.Done : null);
+
+    /// <summary>Starts downloading (or joins the download already running); progress goes out as `model` events.</summary>
+    public Task DownloadAsync(ModelInfo m)
+    {
+        if (IsReady(m)) return Task.CompletedTask;
+        return _downloads.GetOrAdd(m.Id, _ => (Task.Run(() => Download(m)), 0)).Task;
+    }
+
+    async Task Download(ModelInfo m)
+    {
+        Directory.CreateDirectory(Folder);
+        var part = PathOf(m) + ".part";
+        try
+        {
+            log.LogInformation("Downloading model {Model} ({Size} bytes) from {Url}", m.Id, m.Size, m.Url);
+            using var res = await Http.GetAsync(m.Url, HttpCompletionOption.ResponseHeadersRead);
+            res.EnsureSuccessStatusCode();
+            await using var src = await res.Content.ReadAsStreamAsync();
+            using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            long done = 0;
+            var lastEvent = Environment.TickCount64;
+            await using (var dst = File.Create(part))
+            {
+                var buf = new byte[1 << 20];
+                int n;
+                while ((n = await src.ReadAsync(buf)) > 0)
+                {
+                    await dst.WriteAsync(buf.AsMemory(0, n));
+                    sha.AppendData(buf, 0, n);
+                    done += n;
+                    _downloads[m.Id] = (_downloads[m.Id].Task, done);
+                    if (Environment.TickCount64 - lastEvent > 250)
+                    {
+                        lastEvent = Environment.TickCount64;
+                        events.Publish(new { type = "model", id = m.Id, name = m.Name, done, total = m.Size });
+                    }
+                }
+            }
+            var hash = Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant();
+            if (done != m.Size || hash != m.Sha256)
+                throw new InvalidOperationException($"The download of {m.Name} didn't match (size {done}, SHA-256 {hash[..12]}…); not used.");
+            File.Move(part, PathOf(m), overwrite: true);
+            log.LogInformation("Model {Model} ready", m.Id);
+            events.Publish(new { type = "model", id = m.Id, name = m.Name, done, total = m.Size, ready = true });
+        }
+        catch (Exception e)
+        {
+            log.LogWarning(e, "Model {Model} download failed", m.Id);
+            events.Publish(new { type = "model", id = m.Id, name = m.Name, done = 0, total = m.Size, error = e.Message });
+            throw;
+        }
+        finally
+        {
+            try { File.Delete(part); } catch (IOException) { }
+            _downloads.TryRemove(m.Id, out _);
+        }
+    }
+}

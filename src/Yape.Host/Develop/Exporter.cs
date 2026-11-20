@@ -21,7 +21,7 @@ public sealed record ExportRequest(
 /// JPEG (8-bit) or TIFF (16-bit, for printing or handing on), sRGB with its profile embedded, the capture
 /// EXIF kept (orientation reset, since the pixels are upright now; GPS left out unless asked for).
 /// </summary>
-public sealed class Exporter(LibraryStore store, Events events, ILogger<Exporter> log) : BackgroundService
+public sealed class Exporter(LibraryStore store, Events events, ILogger<Exporter> log, Ai.AiMasks? ai = null) : BackgroundService
 {
     readonly Channel<(ExportRequest Request, string Folder)> _queue = Channel.CreateUnbounded<(ExportRequest, string)>();
 
@@ -67,7 +67,7 @@ public sealed class Exporter(LibraryStore store, Events events, ILogger<Exporter
             {
                 try
                 {
-                    if (store.File(id) is { } file) ExportOne(file, id, request, folder);
+                    if (store.File(id) is { } file) ExportOne(file, id, request, folder, ai is null ? null : k => ai.Get(file.Path, file.Fingerprint, k));
                 }
                 catch (Exception e) when (e is VipsException or IOException or UnauthorizedAccessException)
                 {
@@ -82,9 +82,9 @@ public sealed class Exporter(LibraryStore store, Events events, ILogger<Exporter
     }
 
     /// <summary>Renders and writes one photo; returns the file written. Public for tests.</summary>
-    public static string ExportOne(PhotoFile file, long seed, ExportRequest r, string folder)
+    public static string ExportOne(PhotoFile file, long seed, ExportRequest r, string folder, Func<string, Ai.AiMaskMap?>? ai = null)
     {
-        var px = Renderer.Render(file.Path, file.Recipe, r.LongEdge, seed);
+        var px = Renderer.Render(file.Path, file.Recipe, r.LongEdge, seed, ai);
         using var rgb16 = px.ToImage();
         var tiff = r.Format == "tiff";
         using var pixels = tiff ? rgb16.Copy() : rgb16.Colourspace(Enums.Interpretation.Srgb);

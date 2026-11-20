@@ -2,6 +2,7 @@ import { HttpClient, HttpResponse } from '@angular/common/http'
 import { computed, DestroyRef, inject, Injectable, signal, untracked } from '@angular/core'
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop'
 import { auditTime, catchError, combineLatest, debounceTime, filter, map, of, Subject, switchMap } from 'rxjs'
+import { AiModels } from '../core/ai-models'
 import { Commands } from '../core/commands'
 import { Undo } from '../core/undo'
 import { Marks } from '../culling/marks'
@@ -44,7 +45,8 @@ export type MaskSliderKey = Extract<
  * `crop` is in) and what (its sliders, added to the global ones there).
  */
 export type Mask = Partial<Record<MaskSliderKey, number>> & {
-  kind: 'linear' | 'radial'
+  /** linear and radial are drawn by you; subject and sky by an AI model from the photo itself. */
+  kind: 'linear' | 'radial' | 'subject' | 'sky'
   name?: string
   /** Linear: full effect on the (x1, y1) side, none from (x2, y2) on. */
   x1?: number
@@ -64,13 +66,17 @@ export type Mask = Partial<Record<MaskSliderKey, number>> & {
 
 const GEOMETRY_KEYS = ['x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'rx', 'ry', 'rotation'] as const
 
+export const isAiMask = (m: Mask) => m.kind === 'subject' || m.kind === 'sky'
+
 function cleanMask(m: Mask): Mask {
-  const out: Mask = { kind: m.kind === 'linear' ? 'linear' : 'radial' }
+  const ai = isAiMask(m)
+  const out: Mask = { kind: ai || m.kind === 'linear' ? m.kind : 'radial' }
   if (m.name) out.name = m.name
-  for (const k of GEOMETRY_KEYS) {
-    const v = m[k]
-    if (v) out[k] = Math.round(v * 1e4) / 1e4
-  }
+  if (!ai)
+    for (const k of GEOMETRY_KEYS) {
+      const v = m[k]
+      if (v) out[k] = Math.round(v * 1e4) / 1e4
+    }
   if (out.kind === 'radial' && m.feather !== undefined && m.feather !== 50) out.feather = m.feather
   if (m.invert) out.invert = true
   for (const s of MASK_SLIDERS) if (m[s.key]) out[s.key] = m[s.key]
@@ -293,6 +299,7 @@ export class Develop {
   private readonly notices = inject(Notices)
   private readonly commands = inject(Commands)
   private readonly marks = inject(Marks)
+  private readonly aiModels = inject(AiModels)
 
   /** The photo in the edit panel; null when the panel is closed. */
   readonly photoId = signal<number | null>(null)
@@ -313,6 +320,8 @@ export class Develop {
   readonly cropDraft = signal<CropDraft | null>(null)
   /** The mask being worked on (its index): its handles show on the photo, its sliders in the panel. */
   readonly selectedMask = signal<number | null>(null)
+  /** An AI mask being made (or its model downloaded): what the Masks section says meanwhile. */
+  readonly maskBusy = signal<string | null>(null)
   /** Show the selected mask as a red tint over the photo (while placing it, or asked for). */
   readonly maskTint = signal(false)
   /** The selected mask, if it still exists (an undo can take it away). */
@@ -570,6 +579,24 @@ export class Develop {
       kind === 'linear' ? 'Add gradient' : 'Add radial',
     )
     this.selectedMask.set(masks.length)
+  }
+
+  /** A subject, background (the subject inverted) or sky mask — made by a model, after it's downloaded once. */
+  addAiMask(which: 'subject' | 'background' | 'sky') {
+    const id = this.photoId()
+    if (id === null || this.maskBusy()) return
+    const kind = which === 'sky' ? 'sky' : 'subject'
+    // Measured on a laptop CPU: the sky model takes a moment, the subject model 10–15 s.
+    this.maskBusy.set(which === 'sky' ? 'Finding the sky…' : 'Finding the subject… (10–15 s)')
+    this.aiModels.prepare(id, kind).subscribe((ok) => {
+      this.maskBusy.set(null)
+      if (!ok || this.photoId() !== id) return
+      const masks = this.recipe().masks ?? []
+      const mask: Mask = which === 'background' ? { kind, invert: true } : { kind }
+      const label = { subject: 'Add subject', background: 'Add background', sky: 'Add sky' }[which]
+      this.replace({ ...this.recipe(), masks: [...masks, mask] }, label)
+      this.selectedMask.set(masks.length)
+    })
   }
 
   removeMask(i: number) {

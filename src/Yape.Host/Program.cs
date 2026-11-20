@@ -85,6 +85,8 @@ public static class Program
         builder.Services.AddHostedService(sp => sp.GetRequiredService<Sidecars>());
         builder.Services.AddSingleton<DevelopStore>();
         builder.Services.AddSingleton<Proxies>();
+        builder.Services.AddSingleton<Ai.ModelStore>();
+        builder.Services.AddSingleton(sp => new Ai.AiMasks(sp.GetRequiredService<ILogger<Ai.AiMasks>>()));
         builder.Services.AddSingleton<Exporter>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<Exporter>());
         builder.Services.AddSingleton<Scanner>();
@@ -104,6 +106,7 @@ public static class Program
         app.MapLibraryEndpoints();
         app.MapCullingEndpoints();
         app.MapDevelopEndpoints();
+        Ai.AiEndpoints.MapAiEndpoints(app);
         app.MapMcpSettings();
         app.MapMcp("/mcp");
         app.Map("/ws", (HttpContext ctx, Events events) => events.Handle(ctx));

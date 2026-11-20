@@ -160,7 +160,12 @@ out Lightroom's `\` for before/after.
   While you drag, a **red tint** shows where the mask works and how strongly; the eye on the selected row keeps
   it on. **Invert** turns it inside out (darken everything but a subject). Rows show what a mask does
   ("Exposure −0.6"); the trash removes one. **Esc** puts the mask down (handles go away) before anything else.
-  Each drag, slider or toggle is one undo step. Brush and range masks, AI masks: next.
+  Each drag, slider or toggle is one undo step.
+- **AI masks** (the ✦ button in the Masks header): **Subject**, **Background** (the subject inverted) or **Sky**,
+  found in the photo itself. The first time, yape asks before downloading the model (size, source, license;
+  progress in the status bar); after that, a photo's mask takes a few seconds once ("Finding the subject…") and
+  is instant afterwards. No handles: picking one flashes its red tint for a moment (the eye keeps it on); Invert
+  and the sliders work as for the others. Brush and range masks: next.
 - **Edited** photos carry a small sliders pill in the grid, and their thumbnails show the edit.
 
 ## 5. Crop

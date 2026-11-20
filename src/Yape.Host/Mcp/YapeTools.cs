@@ -30,7 +30,8 @@ public sealed class YapeTools(
     DevelopStore develop,
     RecipeService recipes,
     Exporter exporter,
-    ClaudeLog log)
+    ClaudeLog log,
+    Ai.AiMasks aiMasks)
 {
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -207,9 +208,11 @@ public sealed class YapeTools(
         log.Touch("render_preview");
         var file = library.File(id) ?? throw new McpException($"No photo {id}.");
         var recipe = changes is { } c ? Merge(develop.Get(id), c) : develop.Get(id);
+        await PrepareAiMasks([(id, recipe)], ct);
         size = Math.Clamp(size, 256, 1024);
         var src = await proxies.GetAsync(file.Path, file.Fingerprint, size, recipe);
-        var jpeg = await Task.Run(() => Renderer.Jpeg(Renderer.Apply(src, recipe, id, geometry: false), 82), ct);
+        var jpeg = await Task.Run(() => Renderer.Jpeg(Renderer.Apply(src, recipe, id, geometry: false,
+            ai: k => aiMasks.Get(file.Path, file.Fingerprint, k)), 82), ct);
         return new CallToolResult
         {
             Content = [ImageContentBlock.FromBytes(jpeg, "image/jpeg"), new TextContentBlock { Text = "Recipe shown (not saved): " + recipe.ToJson() }],
@@ -263,9 +266,10 @@ public sealed class YapeTools(
     [McpServerTool(Name = "edit_photos", Destructive = false)]
     [Description("Changes the edit of one or more photos (the same changes on each, merged into each photo's own edit). Nothing is written " +
                  "to the photo files: an edit is a recipe, the user sees it live and can undo it. " + RecipeHelp)]
-    public string EditPhotos(
+    public async Task<string> EditPhotos(
         [Description("Photo ids")] long[] ids,
-        [Description("The changes, a JSON object (see the tool description)")] JsonElement changes)
+        [Description("The changes, a JSON object (see the tool description)")] JsonElement changes,
+        CancellationToken ct = default)
     {
         log.Touch("edit_photos");
         if (ids is not { Length: > 0 }) throw new McpException("No photo ids.");
@@ -274,6 +278,7 @@ public sealed class YapeTools(
             View(id);
             return new PhotoRecipe(id, Merge(develop.Get(id), changes));
         }).ToList();
+        await PrepareAiMasks(items.Select(i => (i.Id, i.Recipe)), ct);
         var before = recipes.Set(items);
         log.Record($"Edited {items.Count} photo{(items.Count == 1 ? "" : "s")}: {Summary(changes)}", items.Count, beforeRecipes: before);
         return JsonSerializer.Serialize(new { updated = items.Count, recipes = items.Select(i => new { i.Id, recipe = JsonNode.Parse(i.Recipe.ToJson()) }) }, Json);
@@ -333,7 +338,10 @@ public sealed class YapeTools(
         "(full effect on this side), x2, y2 (fades to none here)}; coordinates are fractions (0..1) of the frame before the crop; " +
         "optional name; plus any of exposure, contrast, highlights, shadows, whites, blacks, temp, tint, vibrance, saturation, " +
         "added to the global settings inside the mask. E.g. darken a sky: {kind: \"linear\", x1: 0.5, y1: 0, x2: 0.5, y2: 0.45, " +
-        "exposure: -0.6}; light a face: {kind: \"radial\", cx: 0.5, cy: 0.4, rx: 0.12, ry: 0.18, exposure: 0.4}.";
+        "exposure: -0.6}; light a face: {kind: \"radial\", cx: 0.5, cy: 0.4, rx: 0.12, ry: 0.18, exposure: 0.4}. " +
+        "AI masks need no coordinates: {kind: \"subject\"} (the main subject; invert: true = the background) or {kind: \"sky\"}, " +
+        "found by a model in the photo itself — e.g. pop the subject: [{kind: \"subject\", exposure: 0.3}, {kind: \"subject\", " +
+        "invert: true, exposure: -0.4, saturation: -20}]. Check the result with render_preview.";
 
     static readonly HashSet<string> Settable =
     [
@@ -373,6 +381,26 @@ public sealed class YapeTools(
         return recipe;
     }
 
+    /// <summary>
+    /// Makes the AI masks these recipes use (seconds per photo, once), so what's saved renders right away. A
+    /// model that isn't downloaded is the user's call (hundreds of MB): Claude is told to ask them.
+    /// </summary>
+    async Task PrepareAiMasks(IEnumerable<(long Id, Recipe Recipe)> items, CancellationToken ct)
+    {
+        foreach (var (id, recipe) in items)
+            foreach (var kind in (recipe.Masks ?? []).Where(m => m.Ai).Select(m => m.Kind).Distinct())
+            {
+                var file = library.File(id) ?? throw new McpException($"No photo {id}.");
+                if (aiMasks.Has(file.Fingerprint, kind)) continue;
+                var model = Ai.ModelStore.ForKind(kind);
+                if (!Ai.ModelStore.IsReady(model))
+                    throw new McpException($"{kind} masks need the {model.Name} model ({model.Size / 1_000_000} MB, {model.License}), " +
+                                           "which isn't downloaded. Ask the user to add one AI mask in yape's Edit panel (Masks → AI) " +
+                                           "once: yape asks before downloading it.");
+                await Task.Run(() => aiMasks.Get(file.Path, file.Fingerprint, kind), ct);
+            }
+    }
+
     static readonly HashSet<string> MaskKeys =
         ["kind", "name", "x1", "y1", "x2", "y2", "cx", "cy", "rx", "ry", "rotation", "feather", "invert", .. Mask.Sliders];
 
@@ -393,8 +421,8 @@ public sealed class YapeTools(
                 mask[key] = JsonNode.Parse(p.Value.GetRawText());
             }
             var kind = mask["kind"]?.GetValueKind() == JsonValueKind.String ? mask["kind"]!.GetValue<string>().Trim().ToLowerInvariant() : null;
-            if (kind is not (Mask.Linear or Mask.Radial))
-                throw new McpException("Each mask needs kind \"linear\" or \"radial\".");
+            if (kind is not (Mask.Linear or Mask.Radial or Mask.Subject or Mask.Sky))
+                throw new McpException("Each mask needs kind \"linear\", \"radial\", \"subject\" or \"sky\".");
             mask["kind"] = kind;
             list.Add(mask);
         }

@@ -32,13 +32,18 @@ public sealed class Thumbnails : BackgroundService
         Cache.MaxFiles = 0;
     }
 
-    public Thumbnails(LibraryStore store, Events events, ILogger<Thumbnails> log, string? cacheDir = null)
+    readonly Ai.AiMasks? _ai;
+
+    public Thumbnails(LibraryStore store, Events events, ILogger<Thumbnails> log, string? cacheDir = null, Ai.AiMasks? ai = null)
     {
+        _ai = ai;
         _store = store;
         _events = events;
         _log = log;
         _dir = Directory.CreateDirectory(Path.Combine(cacheDir ?? AppPaths.CacheDir, "thumbs")).FullName;
     }
+
+    Func<string, Ai.AiMaskMap?>? AiFor(PhotoFile file) => _ai is null ? null : kind => _ai.Get(file.Path, file.Fingerprint, kind);
 
     public static int Fit(int requested) => Sizes.FirstOrDefault(s => s >= requested, Sizes[^1]);
 
@@ -57,7 +62,7 @@ public sealed class Thumbnails : BackgroundService
         var lazy = _inFlight.GetOrAdd(target, t => new Lazy<Task<string?>>(() =>
             RenderToCacheAsync(file.Path, t, () => file.Recipe.IsNeutral
                 ? Render(file.Path, size)
-                : Develop.Renderer.Jpeg(Develop.Renderer.Render(file.Path, file.Recipe, size, photoId), 82))));
+                : Develop.Renderer.Jpeg(Develop.Renderer.Render(file.Path, file.Recipe, size, photoId, AiFor(file)), 82))));
         return lazy.Value.WaitAsync(ct);
     }
 
@@ -137,7 +142,7 @@ public sealed class Thumbnails : BackgroundService
                     using var img = LoadSrgb8(file.Path, 100_000);
                     return img.JpegsaveBuffer(q: 92, keep: Enums.ForeignKeep.None, optimizeCoding: true);
                 }
-                return Develop.Renderer.Jpeg(Develop.Renderer.Render(file.Path, file.Recipe, 0, photoId), 92);
+                return Develop.Renderer.Jpeg(Develop.Renderer.Render(file.Path, file.Recipe, 0, photoId, AiFor(file)), 92);
             })));
             if (await lazy.Value.WaitAsync(ct) is null) return null;
         }

@@ -14,6 +14,15 @@ export type ServerEvent =
   | { type: 'marks'; photos: PhotoMarks[] }
   | { type: 'recipes'; photos: { id: number; hash: string; outWidth: number; outHeight: number }[] }
   | { type: 'export'; done: number; total: number; folder: string; failed: string[] }
+  | {
+      type: 'model'
+      id: string
+      name: string
+      done: number
+      total: number
+      ready?: boolean
+      error?: string
+    }
   | { type: 'claude'; tool?: string; status: ClaudeStatus; touched?: Record<string, number> }
 
 /**
