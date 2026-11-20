@@ -55,6 +55,9 @@ export interface Photo {
   label: Label | null
   /** The edit's hash ('' when untouched): part of image URLs, so an edit is a new URL. */
   recipeHash: string
+  /** The size the edit comes out at (crop, quarter turns): what views size the photo by. */
+  outWidth: number | null
+  outHeight: number | null
   /** Its burst, if it's in one: id = the burst's first frame. */
   burst: { id: number; size: number; index: number; best: boolean } | null
   /** Culling hints from the analyzer (Culling/Bursts.cs). */
@@ -170,12 +173,19 @@ export class Library {
   }
 
   /** Edits changed: the photos get their new hash, so their thumbnails reload as edited. */
-  applyRecipes(hashes: { id: number; hash: string }[]) {
-    const byId = new Map(hashes.map((h) => [h.id, h.hash]))
+  applyRecipes(changes: { id: number; hash: string; outWidth?: number; outHeight?: number }[]) {
+    const byId = new Map(changes.map((c) => [c.id, c]))
     this.photos.update((ps) =>
-      ps.map((p) =>
-        byId.has(p.id) && byId.get(p.id) !== p.recipeHash ? { ...p, recipeHash: byId.get(p.id)! } : p,
-      ),
+      ps.map((p) => {
+        const c = byId.get(p.id)
+        if (!c || (c.hash === p.recipeHash && c.outWidth === p.outWidth)) return p
+        return {
+          ...p,
+          recipeHash: c.hash,
+          outWidth: c.outWidth || p.width,
+          outHeight: c.outHeight || p.height,
+        }
+      }),
     )
   }
 

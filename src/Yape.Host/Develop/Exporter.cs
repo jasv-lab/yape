@@ -84,7 +84,7 @@ public sealed class Exporter(LibraryStore store, Events events, ILogger<Exporter
     /// <summary>Renders and writes one photo; returns the file written. Public for tests.</summary>
     public static string ExportOne(PhotoFile file, long seed, ExportRequest r, string folder)
     {
-        var px = Renderer.Apply(Renderer.Load(file.Path, r.LongEdge), file.Recipe, seed);
+        var px = Renderer.Render(file.Path, file.Recipe, r.LongEdge, seed);
         using var rgb16 = px.ToImage();
         var tiff = r.Format == "tiff";
         using var pixels = tiff ? rgb16.Copy() : rgb16.Colourspace(Enums.Interpretation.Srgb);

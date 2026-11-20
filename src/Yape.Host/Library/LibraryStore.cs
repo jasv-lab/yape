@@ -35,9 +35,14 @@ public sealed record Photo(
 {
     /// <summary>The edit's hash ("" when untouched): in image URLs and thumbnail cache keys.</summary>
     public string RecipeHash => Develop.Recipe.FromJson(RecipeJson)?.Hash ?? "";
+
+    /// <summary>The size the edit comes out at (quarter turns and crop applied).</summary>
+    public (int? W, int? H) OutputSize => Width is { } w && Height is { } h && Develop.Recipe.FromJson(RecipeJson) is { } r
+        ? r.OutputSize(w, h)
+        : (Width, Height);
 }
 
-public sealed record PhotoFile(string Path, string Fingerprint, Develop.Recipe Recipe);
+public sealed record PhotoFile(string Path, string Fingerprint, Develop.Recipe Recipe, int? Width = null, int? Height = null);
 
 /// <summary>Folders and photos in the catalog. Never touches the files themselves.</summary>
 public sealed class LibraryStore(Catalog catalog)
@@ -157,13 +162,13 @@ public sealed class LibraryStore(Catalog catalog)
     {
         using var c = catalog.Open();
         using var cmd = c.Command("""
-            SELECT f.path, p.rel_path, p.fingerprint, p.recipe FROM photos p JOIN folders f ON f.id = p.folder_id
+            SELECT f.path, p.rel_path, p.fingerprint, p.recipe, p.width, p.height FROM photos p JOIN folders f ON f.id = p.folder_id
             WHERE p.id = $id AND p.missing = 0
             """, null, ("$id", photoId));
         using var r = cmd.ExecuteReader();
         return r.Read()
             ? new PhotoFile(Path.Combine(r.GetString(0), r.GetString(1).Replace('/', Path.DirectorySeparatorChar)), r.GetString(2),
-                Develop.Recipe.FromJson(r.GetStringOrNull(3)) ?? Develop.Recipe.Neutral)
+                Develop.Recipe.FromJson(r.GetStringOrNull(3)) ?? Develop.Recipe.Neutral, r.GetIntOrNull(4), r.GetIntOrNull(5))
             : null;
     }
 

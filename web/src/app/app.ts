@@ -482,6 +482,21 @@ export class App {
             .subscribe({ error: (e) => this.notices.show(errorText(e), 'error') }),
       },
       {
+        id: 'develop.crop',
+        label: 'Crop and rotate',
+        group: 'Develop',
+        icon: 'crop',
+        shortcut: 'R',
+        when: () => this.mode() !== 'survey' && !!this.marks.target()?.current(),
+        run: () => {
+          if (this.mode() === 'photo') this.photoView()?.crop()
+          else {
+            this.openSingle(this.grid()!.focused()!)
+            setTimeout(() => this.photoView()?.crop())
+          }
+        },
+      },
+      {
         id: 'view.fullscreen',
         label: 'Full screen',
         group: 'View',

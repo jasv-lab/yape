@@ -20,12 +20,21 @@ public static class DevelopEndpoints
 
         // One endpoint for one photo, a paste onto many and an undo: each item is a photo and its new
         // recipe. Answers with the recipes before, which is what an undo sends back.
-        app.MapPut("/api/develop/recipes", (RecipesRequest req, DevelopStore store, Sidecars sidecars, Events events) =>
+        app.MapPut("/api/develop/recipes", (RecipesRequest req, DevelopStore store, LibraryStore library, Sidecars sidecars, Events events) =>
         {
             if (req.Items is not { Length: > 0 }) return Results.BadRequest(new { error = "No photos." });
             var items = req.Items.Select(i => i with { Recipe = (i.Recipe ?? Recipe.Neutral).Clamped() }).ToArray();
             var before = store.Set(items);
-            events.Publish(new { type = "recipes", photos = items.Select(i => new { i.Id, hash = i.Recipe.Hash }) });
+            // With the size the edit comes out at (crop, quarter turns), so views size the photo right at once.
+            events.Publish(new
+            {
+                type = "recipes",
+                photos = items.Select(i =>
+                {
+                    var (w, h) = library.File(i.Id) is { Width: { } pw, Height: { } ph } ? i.Recipe.OutputSize(pw, ph) : (0, 0);
+                    return new { i.Id, hash = i.Recipe.Hash, outWidth = w, outHeight = h };
+                }),
+            });
             sidecars.Enqueue(items.Select(i => i.Id));
             return Results.Ok(new { before });
         });
@@ -39,7 +48,9 @@ public static class DevelopEndpoints
             Foreground.Touch();
             // Sizes snap to 64 px steps, so a window being resized doesn't fill the cache with near-duplicates.
             var size = Math.Clamp((req.Size + 63) / 64 * 64, 256, Proxies.Size);
-            var src = await proxies.GetAsync(file.Path, file.Fingerprint, size);
+            var recipeIn = (req.Recipe ?? Recipe.Neutral).Clamped();
+            // The crop and straightening come with the (cached) proxy; the render does color only.
+            var src = await proxies.GetAsync(file.Path, file.Fingerprint, size, recipeIn);
             ctx.RequestAborted.ThrowIfCancellationRequested();
             var (jpeg, histogram, timing) = await Task.Run(() =>
             {
@@ -47,7 +58,7 @@ public static class DevelopEndpoints
                 var gc0 = GC.CollectionCount(0);
                 var gc2 = GC.CollectionCount(2);
                 var parts = new List<(string, double)>();
-                var px = Renderer.Apply(src, (req.Recipe ?? Recipe.Neutral).Clamped(), id, parts);
+                var px = Renderer.Apply(src, recipeIn, id, parts, geometry: false);
                 var tRender = sw.Elapsed.TotalMilliseconds;
                 var bytes = Renderer.Jpeg(px, 85, optimize: false);
                 var tJpeg = sw.Elapsed.TotalMilliseconds;
@@ -66,7 +77,8 @@ public static class DevelopEndpoints
         app.MapPost("/api/develop/{id:long}/auto", async (long id, LibraryStore library, Proxies proxies) =>
         {
             if (library.File(id) is not { } file) return Results.NotFound();
-            var proxy = await proxies.GetAsync(file.Path, file.Fingerprint);
+            // Auto looks at what the crop keeps.
+            var proxy = await proxies.GetAsync(file.Path, file.Fingerprint, 1024, file.Recipe);
             return Results.Ok(await Task.Run(() => AutoTone.Suggest(proxy)));
         });
 
@@ -79,11 +91,11 @@ public static class DevelopEndpoints
         {
             if (library.File(id) is not { } file) return Results.NotFound();
             var size = Math.Clamp(((s ?? 192) + 63) / 64 * 64, 64, 512);
-            var src = await proxies.GetAsync(file.Path, file.Fingerprint, size);
             // ?r=: the recipe being edited (maybe not saved yet), so the tiles match the big photo.
             var basis = Recipe.FromJson(r) ?? file.Recipe;
-            var recipe = basis with { Look = look == "none" ? null : look, LookAmount = null };
-            var jpeg = await Task.Run(() => Renderer.Jpeg(Renderer.Apply(src, recipe.Clamped(), id), 80, optimize: false), ctx.RequestAborted);
+            var recipe = (basis with { Look = look == "none" ? null : look, LookAmount = null }).Clamped();
+            var src = await proxies.GetAsync(file.Path, file.Fingerprint, size, recipe);
+            var jpeg = await Task.Run(() => Renderer.Jpeg(Renderer.Apply(src, recipe, id, geometry: false), 80, optimize: false), ctx.RequestAborted);
             ctx.Response.Headers.CacheControl = "private, max-age=31536000, immutable";
             return Results.File(jpeg, "image/jpeg");
         });

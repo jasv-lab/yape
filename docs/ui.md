@@ -152,9 +152,17 @@ out Lightroom's `\` for before/after.
 
 ## 5. Crop
 
-- **Crop** opens in place (R): rule-of-thirds overlay while dragging, the rest of the image dimmed. Aspect ratios
-  in the panel (Original, 1:1, 4:5, 3:2, 16:9, Free); **X** swaps orientation. A straighten dial sits under the
-  photo (Telegram), with **Auto** (level the horizon) and rotate 90° buttons. Enter applies, Esc cancels.
+- **R** (or *Crop* in the Edit panel; from the grid it opens the photo) switches the stage to crop mode: the
+  whole frame with the crop box over it and the rest dimmed, rule-of-thirds lines in the box (a finer grid while
+  straightening). Drag the box to move it, its corners / edges to resize; the box can't leave the turned photo:
+  a drag past the edge stops at it instead of jumping.
+- The bar under the photo (Telegram's layout): aspect pills **Free, Original, 1:1, 4:5, 3:2, 16:9** (a locked
+  aspect keeps only the corner handles; the crop keeps its portrait / landscape orientation), **swap** (X),
+  **rotate left / right**, a **Straighten** slider (+/-45 deg, 0.1 deg steps, double-click for 0) with its value,
+  Reset, Cancel, **Done**. Straightening keeps a crop you haven't drawn as the largest that fits (the photo
+  zooms in as you tilt it); one you drew shrinks about its center only as far as it must.
+- **Enter** applies (one undo step), **Esc** cancels; while cropping, other keys (marks, browsing) wait.
+- *Later:* auto-level (detect the horizon), flip, a dial instead of the slider, crop presets.
 
 ## 6. Export
 

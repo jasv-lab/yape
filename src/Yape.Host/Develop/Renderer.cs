@@ -60,11 +60,17 @@ public static class Renderer
     /// (Detail.cs), then grain — last, so it isn't sharpened. (libvips did the spatial part at first; its
     /// RGB → Lab → RGB round trips made a slider drag stutter.)
     /// </summary>
-    public static Pixels Apply(Pixels src, Recipe recipe, long seed, List<(string, double)>? timings = null)
+    public static Pixels Apply(Pixels src, Recipe recipe, long seed, List<(string, double)>? timings = null, bool geometry = true)
     {
         if (recipe.IsNeutral) return src;
         var sw = System.Diagnostics.Stopwatch.StartNew();
         void Mark(string step) => timings?.Add((step, sw.Elapsed.TotalMilliseconds));
+        if (geometry && recipe.HasGeometry)
+        {
+            src = Geometry(src, recipe);
+            Mark("geometry");
+        }
+        if (recipe with { Rotate = 0, Angle = 0, Crop = null } is { IsNeutral: true }) return src;
 
         var (w, h) = (src.Width, src.Height);
         var lut = ColorLut.Build(recipe);
@@ -84,6 +90,69 @@ public static class Renderer
             Mark("grain");
         }
         return px;
+    }
+
+    /// <summary>
+    /// Quarter turns, straightening and the crop (docs/design.md §6). Straightening keeps the frame's size
+    /// and turns the photo inside it (bicubic); the crop is a rectangle of that frame — the UI keeps it inside
+    /// the turned photo, and anything outside would come out black.
+    /// </summary>
+    public static Pixels Geometry(Pixels px, Recipe r)
+    {
+        if (!r.HasGeometry) return px;
+        using var img = px.ToImage();
+        var cur = r.Rotate switch
+        {
+            1 => img.Rot(Enums.Angle.D90),
+            2 => img.Rot(Enums.Angle.D180),
+            3 => img.Rot(Enums.Angle.D270),
+            _ => img.Copy(),
+        };
+        var (w, h) = (cur.Width, cur.Height);
+        double ox = 0, oy = 0;
+        if (r.Angle != 0)
+        {
+            using var bicubic = Interpolate.NewFromName("bicubic");
+            var turned = cur.Rotate(r.Angle, interpolate: bicubic, background: [0]);
+            // libvips grows the canvas to hold the turned photo; the frame is its middle, original size.
+            ox = (turned.Width - w) / 2.0;
+            oy = (turned.Height - h) / 2.0;
+            cur.Dispose();
+            cur = turned;
+        }
+        var c = r.Crop ?? new CropRect(0, 0, 1, 1);
+        var x0 = Math.Clamp((int)Math.Round(ox + c.X * w), 0, cur.Width - 1);
+        var y0 = Math.Clamp((int)Math.Round(oy + c.Y * h), 0, cur.Height - 1);
+        var cw = Math.Clamp((int)Math.Round(c.W * w), 1, cur.Width - x0);
+        var ch = Math.Clamp((int)Math.Round(c.H * h), 1, cur.Height - y0);
+        using (cur)
+        using (var cropped = cur.ExtractArea(x0, y0, cw, ch))
+            return Pixels.From(cropped);
+    }
+
+    /// <summary>
+    /// A finished render for a thumbnail, a full-size view or an export: decoded big enough that the crop
+    /// comes out at `size` px on the long edge (0 = as big as it gets), the recipe applied, scaled down to fit.
+    /// </summary>
+    public static Pixels Render(string path, Recipe recipe, int size, long seed)
+    {
+        var decode = size;
+        if (size > 0 && recipe.HasGeometry)
+        {
+            using var header = Image.NewFromFile(path, access: Enums.Access.Sequential);
+            var (w, h) = (header.Width, header.Height);
+            if (header.Contains("orientation") && header.Get("orientation") is int o && o >= 5) (w, h) = (h, w);
+            decode = (int)Math.Ceiling(size * recipe.DecodeFactor(w, h));
+        }
+        var px = Apply(Load(path, decode), recipe, seed);
+        return size > 0 && px.LongEdge > size ? Scale(px, size) : px;
+    }
+
+    public static Pixels Scale(Pixels px, int size)
+    {
+        using var img = px.ToImage();
+        using var small = img.Resize((double)size / px.LongEdge, kernel: Enums.Kernel.Lanczos3);
+        return Pixels.From(small);
     }
 
     /// <summary>

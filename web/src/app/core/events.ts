@@ -11,7 +11,7 @@ export type ServerEvent =
   | { type: 'thumbs'; done: number; total: number }
   | { type: 'analysis'; done: number; total: number }
   | { type: 'marks'; photos: PhotoMarks[] }
-  | { type: 'recipes'; photos: { id: number; hash: string }[] }
+  | { type: 'recipes'; photos: { id: number; hash: string; outWidth: number; outHeight: number }[] }
   | { type: 'export'; done: number; total: number; folder: string; failed: string[] }
 
 /**

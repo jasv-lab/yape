@@ -197,6 +197,20 @@ Keys and views: [ui.md §3](ui.md). What's behind them:
   recipe as ordinary values.
 - **100 % zoom** of an edited photo renders it once at full size (cached, like a TIFF's full view).
 
+### Geometry: rotate, straighten, crop
+- Recipe: `rotate` (quarter turns clockwise), `angle` (straightening, degrees clockwise, +/-45: the photo turns
+  inside a frame of the same size), `crop` (x, y, w, h as fractions of that frame). Applied **first**
+  (`Renderer.Geometry`: libvips `rot`, bicubic `rotate`, `extract_area`), so everything after it (vignette
+  especially) follows the crop. The UI keeps the crop inside the turned photo; the server just clamps.
+- Speed: previews cut the geometry from the kept proxy once per crop and keep the result (keyed by the
+  geometry alone), so color slider drags stay at the usual speed. A tight crop is cut from a bigger decode
+  (up to 5120 px) so it isn't blurry; finished renders (thumbnails, 100 %, export) decode exactly as big as the
+  crop needs (`Renderer.Render`).
+- The API reports each photo's output size (`outWidth/outHeight`, also in the `recipes` event), and the photo
+  view computes it from the recipe being edited, so a new crop has its shape at once.
+- Tested: clockwise turns and straightening (the same convention as CSS `rotate()`, which the crop overlay uses),
+  crop placement, output sizes, decode size, export dimensions.
+
 ### Looks (`Develop/Looks/`)
 - A look is a styling step on display-referred (sRGB-encoded) values, compiled into the same color LUT, so it
   costs nothing per pixel. **Where it sits:** after white balance and exposure (they correct the photo), before

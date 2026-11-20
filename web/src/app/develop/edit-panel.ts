@@ -29,6 +29,13 @@ import { Slider } from './slider'
       </button>
       <button
         class="btn h-7"
+        [title]="commands.tooltip('develop.crop')"
+        (click)="commands.execute('develop.crop')"
+      >
+        <y-icon name="crop" [size]="14" />Crop
+      </button>
+      <button
+        class="btn h-7"
         [disabled]="!develop.edited()"
         [title]="commands.tooltip('develop.reset')"
         (click)="develop.replace({}, 'Reset')"

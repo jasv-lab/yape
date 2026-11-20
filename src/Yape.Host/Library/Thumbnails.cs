@@ -57,7 +57,7 @@ public sealed class Thumbnails : BackgroundService
         var lazy = _inFlight.GetOrAdd(target, t => new Lazy<Task<string?>>(() =>
             RenderToCacheAsync(file.Path, t, () => file.Recipe.IsNeutral
                 ? Render(file.Path, size)
-                : Develop.Renderer.Jpeg(Develop.Renderer.Apply(Develop.Renderer.Load(file.Path, size), file.Recipe, photoId), 82))));
+                : Develop.Renderer.Jpeg(Develop.Renderer.Render(file.Path, file.Recipe, size, photoId), 82))));
         return lazy.Value.WaitAsync(ct);
     }
 
@@ -137,7 +137,7 @@ public sealed class Thumbnails : BackgroundService
                     using var img = LoadSrgb8(file.Path, 100_000);
                     return img.JpegsaveBuffer(q: 92, keep: Enums.ForeignKeep.None, optimizeCoding: true);
                 }
-                return Develop.Renderer.Jpeg(Develop.Renderer.Apply(Develop.Renderer.Load(file.Path, 0), file.Recipe, photoId), 92);
+                return Develop.Renderer.Jpeg(Develop.Renderer.Render(file.Path, file.Recipe, 0, photoId), 92);
             })));
             if (await lazy.Value.WaitAsync(ct) is null) return null;
         }

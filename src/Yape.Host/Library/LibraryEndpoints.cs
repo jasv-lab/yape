@@ -84,6 +84,8 @@ public static class LibraryEndpoints
                 v.Photo.Flag,
                 v.Photo.Label,
                 v.Photo.RecipeHash,
+                OutWidth = v.Photo.OutputSize.W,
+                OutHeight = v.Photo.OutputSize.H,
                 v.Burst,
                 v.Hints,
             }));

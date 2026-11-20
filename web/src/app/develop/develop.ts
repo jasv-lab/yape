@@ -14,7 +14,42 @@ export type Recipe = Partial<Record<SliderKey, number>> & {
   look?: string
   /** 0–100; absent = 100. */
   lookAmount?: number
+  /** Quarter turns clockwise, 0–3. */
+  rotate?: number
+  /** Straightening, degrees clockwise. */
+  angle?: number
+  /** Fractions of the frame (after the turns and straightening). */
+  crop?: Rect
 }
+
+export interface Rect {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+/** Crop mode's work in progress; applied as one undo step, or dropped. */
+export interface CropDraft {
+  rotate: number
+  angle: number
+  crop: Rect
+  /** Not drawn by hand yet: straightening keeps it the largest crop that fits. */
+  auto: boolean
+}
+
+const isFull = (c: Rect) => c.x < 1e-4 && c.y < 1e-4 && c.w > 0.9999 && c.h > 0.9999
+
+/** The size an edit comes out at (Recipe.OutputSize on the backend): turned, then cropped. */
+export function outputSize(w: number, h: number, r: Recipe | null): { w: number; h: number } {
+  if (r?.rotate && r.rotate % 2) [w, h] = [h, w]
+  if (r?.crop) [w, h] = [Math.max(1, Math.round(w * r.crop.w)), Math.max(1, Math.round(h * r.crop.h))]
+  return { w, h }
+}
+
+/** The geometry part of a recipe, as the preview reports it ('rotate|angle|crop'). */
+export const geometryKey = (r: Recipe) =>
+  `${r.rotate ?? 0}|${r.angle || ''}|${r.crop ? [r.crop.x, r.crop.y, r.crop.w, r.crop.h].join(',') : ''}`
 
 export interface LookInfo {
   id: string
@@ -120,6 +155,9 @@ export function clean(r: Recipe): Recipe {
     out.look = r.look
     if (r.lookAmount !== undefined && r.lookAmount !== 100) out.lookAmount = r.lookAmount
   }
+  if (r.rotate && r.rotate % 4) out.rotate = ((r.rotate % 4) + 4) % 4
+  if (r.angle) out.angle = r.angle
+  if (r.crop && !isFull(r.crop)) out.crop = r.crop
   for (const s of ALL_SLIDERS) if (r[s.key]) out[s.key] = r[s.key]
   return out
 }
@@ -137,6 +175,8 @@ export interface Preview {
   url: string
   histogram: Histogram | null
   photoId: number
+  /** geometryKey of the recipe it was rendered with (crop mode waits for the uncropped one). */
+  geometry: string
 }
 
 /**
@@ -161,9 +201,18 @@ export class Develop {
   /** What the preview renders: the recipe, with a hovered look tried on. */
   private readonly previewRecipe = computed(() => {
     const hover = this.hoverLook()
-    const r = this.recipe()
-    return hover === undefined ? r : { ...r, look: hover ?? undefined, lookAmount: undefined }
+    const draft = this.cropDraft()
+    let r = this.recipe()
+    if (hover !== undefined) r = { ...r, look: hover ?? undefined, lookAmount: undefined }
+    // Crop mode shows the whole frame (turned, not straightened or cropped): the overlay does the rest.
+    if (draft) r = { ...r, rotate: draft.rotate, angle: undefined, crop: undefined }
+    return r
   })
+  /** Crop mode (R): the work in progress, or null. */
+  readonly cropDraft = signal<CropDraft | null>(null)
+  /** The recipe for this photo has arrived (crop mode waits for it). */
+  private readonly loaded = signal(false)
+  private pendingCrop = false
   readonly looks = signal<LookInfo[]>([])
   /** A slider is being dragged: previews render at half size so they keep up. */
   readonly dragging = signal(false)
@@ -201,7 +250,7 @@ export class Develop {
               { responseType: 'blob', observe: 'response' },
             )
             .pipe(
-              map((res: HttpResponse<Blob>) => ({ res, id })),
+              map((res: HttpResponse<Blob>) => ({ res, id, geometry: geometryKey(recipe) })),
               catchError(() => of(null)),
             )
         }),
@@ -216,6 +265,7 @@ export class Develop {
           url: URL.createObjectURL(r.res.body),
           histogram: header ? (JSON.parse(header) as Histogram) : null,
           photoId: r.id,
+          geometry: r.geometry,
         })
         if (old) URL.revokeObjectURL(old.url)
       })
@@ -275,12 +325,54 @@ export class Develop {
     if (this.photoId() === id) return
     this.photoId.set(id)
     this.recipe.set({})
+    this.cropDraft.set(null)
+    this.loaded.set(false)
     this.http.get<Recipe>(`/api/develop/${id}/recipe`).subscribe((r) => {
-      if (this.photoId() === id) this.recipe.set(clean(r))
+      if (this.photoId() !== id) return
+      this.recipe.set(clean(r))
+      this.loaded.set(true)
+      if (this.pendingCrop) this.startCrop()
     })
   }
 
+  /** Crop mode, starting from the photo's current geometry (once its recipe has arrived). */
+  startCrop() {
+    if (!this.loaded()) {
+      this.pendingCrop = true
+      return
+    }
+    this.pendingCrop = false
+    const r = this.recipe()
+    this.cropDraft.set({
+      rotate: r.rotate ?? 0,
+      angle: r.angle ?? 0,
+      crop: r.crop ?? { x: 0, y: 0, w: 1, h: 1 },
+      auto: !r.crop,
+    })
+  }
+
+  applyCrop() {
+    const d = this.cropDraft()
+    if (!d) return
+    this.cropDraft.set(null)
+    this.replace(
+      {
+        ...this.recipe(),
+        rotate: d.rotate,
+        angle: d.angle || undefined,
+        crop: isFull(d.crop) ? undefined : d.crop,
+      },
+      'Crop',
+    )
+  }
+
+  cancelCrop() {
+    this.cropDraft.set(null)
+  }
+
   close() {
+    this.cropDraft.set(null)
+    this.pendingCrop = false
     this.photoId.set(null)
     const old = this.preview()
     if (old) URL.revokeObjectURL(old.url)

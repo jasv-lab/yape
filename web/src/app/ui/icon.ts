@@ -3,6 +3,10 @@ import { DomSanitizer } from '@angular/platform-browser'
 import {
   ArrowLeft,
   ChevronDown,
+  Crop,
+  FlipHorizontal2,
+  RotateCcw,
+  RotateCw,
   ChevronRight,
   Command,
   Download,
@@ -34,6 +38,10 @@ type IconNode = [tag: string, attrs: Record<string, string | number | undefined>
 const ICONS = {
   back: ArrowLeft,
   'chevron-down': ChevronDown,
+  crop: Crop,
+  swap: FlipHorizontal2,
+  'rotate-left': RotateCcw,
+  'rotate-right': RotateCw,
   'chevron-right': ChevronRight,
   command: Command,
   download: Download,

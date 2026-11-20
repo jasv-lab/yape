@@ -10,7 +10,8 @@ A .NET 10 host (Kestrel on 127.0.0.1 + a Photino desktop window) with an Angular
 Status: library, culling and develop: folders, scanning, thumbnails, grid; pick / reject / stars / labels with
 undo and XMP sidecars, bursts and hints, photo view and survey; an Edit panel with live preview (exposure, tone,
 white balance, color, clarity, sharpening, vignette, grain), 12 built-in looks plus your own .cube LUTs, Auto,
-histogram, smooth zoom, full screen, copy/paste edits, export to JPEG or 16-bit TIFF. Next: crop. Design: [docs/design.md](docs/design.md) ·
+histogram, crop / rotate / straighten, smooth zoom, full screen, copy/paste edits, export to JPEG or 16-bit TIFF.
+Next: MCP. Design: [docs/design.md](docs/design.md) ·
 UI: [docs/ui.md](docs/ui.md).
 
 ## Layout

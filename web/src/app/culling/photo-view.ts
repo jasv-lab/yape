@@ -18,6 +18,8 @@ import { Library, Photo } from '../library/library'
 import { exifLine } from '../library/photo-text'
 import { Icon } from '../ui/icon'
 import { Develop } from '../develop/develop'
+import { CropOverlay } from '../develop/crop-overlay'
+import { outputSize } from '../develop/develop'
 import { EditPanel } from '../develop/edit-panel'
 import { MarksBadges } from './marks-badges'
 
@@ -37,7 +39,7 @@ const MAX_ZOOM = 8
 @Component({
   selector: 'y-photo-view',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Icon, MarksBadges, EditPanel],
+  imports: [Icon, MarksBadges, EditPanel, CropOverlay],
   host: {
     class: 'absolute inset-0 z-10 flex flex-col bg-canvas focus-container',
     tabindex: '0',
@@ -78,6 +80,9 @@ const MAX_ZOOM = 8
           (click)="onStageClick($event)"
           (wheel)="onWheel($event)"
         >
+          @if (develop.cropDraft() && develop.photoId() === p.id) {
+            <y-crop-overlay [photo]="p" />
+          }
           @let b = box();
           <div
             class="photo"
@@ -291,11 +296,22 @@ export class PhotoView {
   protected readonly animate = signal(false)
   private readonly stageSize = signal({ w: 0, h: 0 })
 
-  /** 100 %, in CSS px: one image pixel per device pixel. */
+  /**
+   * 100 %, in CSS px: one image pixel per device pixel — of the photo as edited (cropped, turned). While
+   * editing, from the recipe being made, so a new crop has the right shape before it's even saved.
+   */
   protected readonly natural = computed(() => {
     const p = this.photo()
-    return { w: (p?.width ?? 1600) / devicePixelRatio, h: (p?.height ?? 1067) / devicePixelRatio }
+    if (!p) return { w: 1600 / devicePixelRatio, h: 1067 / devicePixelRatio }
+    const editing = this.ui.state().editPanel && this.develop.photoId() === p.id && !this.before()
+    const { w, h } = editing
+      ? outputSize(p.width ?? 1600, p.height ?? 1067, this.develop.recipe())
+      : this.before()
+        ? { w: p.width ?? 1600, h: p.height ?? 1067 }
+        : { w: p.outWidth ?? p.width ?? 1600, h: p.outHeight ?? p.height ?? 1067 }
+    return { w: w / devicePixelRatio, h: h / devicePixelRatio }
   })
+  private readonly cropOverlay = viewChild(CropOverlay)
   /** The zoom at which the photo fits the stage (with a margin); never above 100 %. */
   private readonly fitZoom = computed(() => {
     const { w, h } = this.stageSize()
@@ -440,6 +456,13 @@ export class PhotoView {
     this.idleTimer = window.setTimeout(() => this.idle.set(true), 1500)
   }
 
+  /** Crop mode (R): opens the Edit panel if it's closed (cropping is part of the edit). */
+  crop() {
+    if (!this.ui.state().editPanel) this.ui.update({ editPanel: true })
+    this.fit()
+    this.develop.startCrop()
+  }
+
   toggleEdit() {
     this.ui.update({ editPanel: !this.ui.state().editPanel })
   }
@@ -471,6 +494,14 @@ export class PhotoView {
   protected readonly exif = exifLine
 
   protected onKey(e: KeyboardEvent) {
+    // Crop mode takes the keyboard: Enter / Esc / X there, nothing else (no marks, no browsing) meanwhile.
+    if (this.develop.cropDraft()) {
+      if (e.target instanceof HTMLInputElement && e.key !== 'Enter' && e.key !== 'Escape') return
+      this.cropOverlay()?.onKey(e)
+      e.preventDefault()
+      e.stopPropagation()
+      return
+    }
     // Ctrl+0 fit, Ctrl+1 100 %, Ctrl+= / Ctrl+- step (by physical key, like the digits elsewhere).
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
       const center = this.center()
@@ -574,6 +605,7 @@ export class PhotoView {
    * notch, continuously for a pinch. Without Ctrl, a zoomed photo pans (Shift turns the wheel sideways).
    */
   protected onWheel(e: WheelEvent) {
+    if (this.develop.cropDraft()) return
     const lines = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1
     const dx = e.deltaX * lines
     const dy = e.deltaY * lines
@@ -595,7 +627,7 @@ export class PhotoView {
   }
 
   protected onDown(e: MouseEvent) {
-    if (e.button !== 0) return
+    if (e.button !== 0 || this.develop.cropDraft()) return
     this.host.nativeElement.focus({ preventScroll: true })
     const z = this.zoom()
     if (z === null) return
@@ -619,7 +651,7 @@ export class PhotoView {
 
   protected onStageClick(e: MouseEvent) {
     // A click (not the end of a drag) toggles 100 % at that spot.
-    if (this.dragging?.moved) return
+    if (this.dragging?.moved || this.develop.cropDraft()) return
     const rect = this.stage()!.nativeElement.getBoundingClientRect()
     this.toggleZoom({ x: e.clientX - rect.left, y: e.clientY - rect.top })
   }
