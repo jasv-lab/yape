@@ -3,12 +3,29 @@ import { DestroyRef, effect, inject, Injectable, signal, untracked } from '@angu
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { catchError, debounceTime, of, Subject, switchMap } from 'rxjs'
 
+/** What the grid shows: every photo (folderId null), or one folder / sub-folder ('' = all of it). */
+export interface LibraryView {
+  folderId: number | null
+  dir: string
+}
+
 export interface UiStateData {
   theme: 'dark' | 'light'
   sidebar: boolean
+  view: LibraryView
+  /** Grid cell size in CSS px. */
+  thumbSize: number
+  /** Sidebar tree nodes that are expanded: `${folderId}:${dir}`. */
+  expanded: string[]
 }
 
-const DEFAULTS: UiStateData = { theme: 'dark', sidebar: true }
+const DEFAULTS: UiStateData = {
+  theme: 'dark',
+  sidebar: true,
+  view: { folderId: null, dir: '' },
+  thumbSize: 180,
+  expanded: [],
+}
 
 /**
  * Layout preferences, saved by the backend (Hosting/UiStateEndpoints.cs): the window's origin changes every

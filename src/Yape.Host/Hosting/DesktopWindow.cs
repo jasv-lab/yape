@@ -14,6 +14,16 @@ public static class DesktopWindow
         return true;
     }
 
+    public static bool IsOpen => _window is not null;
+
+    /// <summary>The OS's folder dialog, over the window; null when cancelled or there's no window.</summary>
+    public static async Task<string?> PickFolderAsync(string title)
+    {
+        if (_window is not { } window) return null;
+        var picked = await window.ShowOpenFolderAsync(title);
+        return picked?.FirstOrDefault(p => !string.IsNullOrWhiteSpace(p));
+    }
+
     public static void Run(string url)
     {
         var window = _window = new PhotinoWindow()

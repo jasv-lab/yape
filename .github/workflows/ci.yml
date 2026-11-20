@@ -14,9 +14,9 @@ concurrency:
 
 jobs:
   dotnet:
-    name: .NET build
+    name: .NET build and tests
     # Linux on purpose: Windows-only bits are guarded at runtime, so everything compiles here — and a
-    # cross-platform break shows up in CI (docs/design.md §11).
+    # cross-platform break (libvips, paths, case-sensitive file systems) shows up in CI (docs/design.md §11).
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -24,6 +24,7 @@ jobs:
         with:
           dotnet-version: 10.0.x
       - run: dotnet build yape.slnx -c Release
+      - run: dotnet test tests/Yape.Host.Tests -c Release --no-build
 
   web:
     name: Web lint, tests and build

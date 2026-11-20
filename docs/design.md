@@ -55,16 +55,32 @@ Linux AppImage), MCP on its own fixed port with a persisted bearer token, off by
 
 ## 3. Library and catalog
 
-- **Folders, not imports.** You add a folder; yape scans it (recursively, watching for changes) and leaves the
-  files where they are. Photos are identified by path plus a content hash, so a moved/renamed folder re-links
-  instead of losing its edits.
+- **Folders, not imports.** You add a folder; yape scans it (recursively; dot-folders and hidden/system files
+  skipped) and leaves the files where they are. Library folders never overlap — a folder inside one already
+  added, or containing one, is refused — so every photo has exactly one home for its ratings and edits.
+- **Scan** (`Library/Scanner.cs`): every folder on start, a new one when added, and on *Rescan*. An unchanged
+  file (same size and modification time) costs only the directory listing; a new or changed one gets a
+  **fingerprint** — SHA-256 of size + first and last 64 KB, cheap enough for thousands of files — and its EXIF
+  read. A file renamed in the folder, or moved in from another library folder, is matched by fingerprint and
+  keeps its catalog row. A vanished file is marked *missing*, not deleted, so it can still be matched when it
+  turns up elsewhere; a copy of a photo that still exists is a photo of its own. 240 files scan in ~1.5 s.
+- File watching is deferred: start-up scan + *Rescan* cover it for now (`FileSystemWatcher` on big trees hits
+  inotify limits on Linux anyway).
 - **Catalog** = SQLite at `%AppData%\yape\yape.db`: photos, EXIF digest, ratings/flags/labels, tags,
   collections, recipes and their history, quality metrics, burst groups. Small enough to back up.
-- **Caches** at `%LocalAppData%\yape\cache` (safe to delete, rebuilt on demand): thumbnails (≈400 px and
-  ≈1600 px JPEG), decoded proxies, embeddings.
-- **Thumbnails** use libvips shrink-on-load: a JPEG is decoded straight at 1/2, 1/4 or 1/8 scale, so a 24 MP
-  file becomes a thumbnail without ever being decoded at full size. Embedded EXIF thumbnails are shown first
-  while the real ones are generated.
+- **Caches** at `%LocalAppData%\yape\cache` (safe to delete, rebuilt on demand): thumbnails, later decoded
+  proxies and embeddings. Thumbnails are keyed by fingerprint, so a moved photo reuses them and an edited one
+  gets new ones. *Later:* pruning thumbnails whose fingerprint no longer exists in the catalog.
+- **Thumbnails** (`Library/Thumbnails.cs`): 480 px (grid) and 1600 px (quick full-window look) on the long
+  edge, sRGB JPEG q82, made by libvips' `thumbnail`: a JPEG is decoded straight at 1/2, 1/4 or 1/8 scale, so
+  a 24 MP file is never decoded at full size; EXIF orientation applied; the embedded ICC profile (P3, Adobe
+  RGB, ProPhoto) converted to sRGB, untagged taken as sRGB; 16-bit and float TIFFs come out 8-bit. Rendered on
+  demand (what's on screen) and in the background after a scan (two at a time, so the grid's own requests
+  stay quick); 240 grid thumbnails in ~9 s. libvips' operation cache is off, so it never holds a photo's file
+  open (on Windows that would block renaming it in Explorer). *Later:* show the embedded EXIF thumbnail while
+  the real one renders.
+- Served at `/img/thumb/{id}?s=480&v=<fingerprint>&token=…` — the token is in the query because `<img>` can't
+  send headers, and the fingerprint lets the browser cache them for good.
 - EXIF via MetadataExtractor. Orientation is applied on decode, everywhere.
 
 ### Formats

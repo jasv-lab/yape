@@ -21,6 +21,12 @@ describe('comboOf', () => {
     expect(comboOf(key('3', 'Numpad3'))).toBe('3')
   })
 
+  it('reads - and = from their position too (Czech types = and ´ there)', () => {
+    expect(comboOf(key('=', 'Minus'))).toBe('-')
+    expect(comboOf(key('´', 'Equal'))).toBe('=')
+    expect(comboOf(key('+', 'NumpadAdd'))).toBe('=')
+  })
+
   it('reads letters from the typed character, so QWERTZ Z is Z', () => {
     expect(comboOf(key('z', 'KeyY'))).toBe('Z')
     expect(comboOf(key('p', 'KeyP'))).toBe('P')

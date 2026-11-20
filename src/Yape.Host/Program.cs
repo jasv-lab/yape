@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Velopack;
 using Yape.Host.Hosting;
+using Yape.Host.Library;
 
 namespace Yape.Host;
 
@@ -42,6 +43,13 @@ public static class Program
         builder.Services.AddSingleton<LocalSecurity>();
         builder.Services.AddSingleton<Updates>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<Updates>());
+        builder.Services.AddSingleton<Events>();
+        builder.Services.AddSingleton(new Catalog(Path.Combine(AppPaths.DataDir, "yape.db")));
+        builder.Services.AddSingleton<LibraryStore>();
+        builder.Services.AddSingleton<Thumbnails>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<Thumbnails>());
+        builder.Services.AddSingleton<Scanner>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<Scanner>());
 
         var app = builder.Build();
 
@@ -53,6 +61,8 @@ public static class Program
         app.MapGet("/api/ping", () => Results.Ok(new { ok = true }));
         app.MapUiStateEndpoints();
         app.MapUpdateEndpoints();
+        app.MapLibraryEndpoints();
+        app.Map("/ws", (HttpContext ctx, Events events) => events.Handle(ctx));
         app.MapFallbackToFile("index.html");
 
         app.Start();

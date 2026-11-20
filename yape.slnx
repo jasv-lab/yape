@@ -2,4 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/Yape.Host/Yape.Host.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Yape.Host.Tests/Yape.Host.Tests.csproj" />
+  </Folder>
 </Solution>

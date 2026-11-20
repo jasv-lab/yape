@@ -7,13 +7,15 @@ server so Claude can help cull, categorize and edit.
 A .NET 10 host (Kestrel on 127.0.0.1 + a Photino desktop window) with an Angular UI, like
 [yadbc](https://github.com/jasv-lab/yadbc). Windows first; Linux later.
 
-Status: skeleton — window, shell UI, command palette, self-updates. Design: [docs/design.md](docs/design.md) ·
+Status: library — add folders, scan (EXIF, renames and moves keep their identity), thumbnails, folder tree,
+virtualized grid. Next: culling. Design: [docs/design.md](docs/design.md) ·
 UI: [docs/ui.md](docs/ui.md).
 
 ## Layout
 
 ```
-src/Yape.Host/   .NET host — modules by domain (Hosting/ now; Library/, Culling/, Develop/… to come)
+src/Yape.Host/   .NET host — modules by domain: Hosting/, Library/ (Culling/, Develop/… to come)
+tests/           backend tests: dotnet test yape.slnx
 web/             Angular (zoneless) + CDK + Tailwind; builds into src/Yape.Host/wwwroot
 dev/             packaging scripts, icon generator
 docs/            design docs
@@ -46,7 +48,12 @@ Without a window (debug in any browser): `YAPE_HEADLESS=1 dotnet run --project s
 | `YAPE_DATA_DIR` | Where settings and the catalog live (default `%APPDATA%\yape`; caches in `%LOCALAPPDATA%\yape\cache`) |
 | `YAPE_UPDATE_SOURCE` | A folder or URL with a Velopack feed instead of GitHub releases, for testing updates |
 
-Tests: `npx --prefix web ng test --watch=false` (web) · formatting: `npx --prefix web prettier --check "src/**/*.{ts,html,css}"`.
+Sample photos: `python dev/make-samples.py 240` writes synthetic landscapes with real EXIF (bursts, portrait
+via orientation, a few TIFFs) into `dev/photos` (git-ignored); add that folder in the app. Headless, there's no
+folder dialog: the app asks for a path instead.
+
+Tests: `dotnet test yape.slnx` (backend; makes its own JPEG/TIFF fixtures) · `npx --prefix web ng test --watch=false`
+(web) · formatting: `npx --prefix web prettier --check "src/**/*.{ts,html,css}"`.
 
 ## Release
 

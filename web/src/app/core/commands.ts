@@ -82,9 +82,17 @@ export function comboOf(
   if (e.altKey) parts.push('Alt')
   if (e.shiftKey) parts.push('Shift')
   const digit = /^(?:Digit|Numpad)(\d)$/.exec(e.code)
-  const key = digit ? digit[1] : e.key.length === 1 ? e.key.toUpperCase() : e.key
+  const key = digit ? digit[1] : (PHYSICAL[e.code] ?? (e.key.length === 1 ? e.key.toUpperCase() : e.key))
   parts.push(key === ' ' ? 'Space' : key)
   return parts.join('+')
+}
+
+/** Keys taken by position like the digits: on Czech, '-' and '=' live elsewhere or need Shift/AltGr. */
+const PHYSICAL: Record<string, string> = {
+  Minus: '-',
+  Equal: '=',
+  NumpadSubtract: '-',
+  NumpadAdd: '=',
 }
 
 function isTextField(target: EventTarget | null): boolean {
