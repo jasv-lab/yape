@@ -23,11 +23,15 @@ import { MarksBadges } from './marks-badges'
 /** Frames either side of the current one kept in the filmstrip (and preloaded nearest first). */
 const STRIP = 40
 
+/** How far in Ctrl+scroll can go: 800 %. */
+const MAX_ZOOM = 8
+
 /**
- * One photo, as large as the window allows (docs/ui.md §2 "Photo view"): fit by default, Space or a click
- * for 100 % at that spot (drag to pan), ←/→ through the photos, Esc back to the grid. The 1600 px
- * thumbnail shows at once; 100 % loads the full image. The next and previous photos are preloaded, so
- * culling at the speed of your finger doesn't wait for the disk.
+ * One photo, as large as the window allows (docs/ui.md §2 "Photo view"). Fit by default; Ctrl+scroll (or a
+ * trackpad pinch) zooms smoothly around the cursor, scroll and drag pan, a click or Space jumps between fit
+ * and 100 % at that spot. ←/→ through the photos, Esc back. The 1600 px thumbnail (or the live render while
+ * editing) shows at once; the full-resolution image loads only once the zoom goes past what that can show.
+ * The next and previous photos are preloaded, so culling at the speed of your finger doesn't wait for the disk.
  */
 @Component({
   selector: 'y-photo-view',
@@ -68,22 +72,36 @@ const STRIP = 40
           [class.zoomed]="zoomed()"
           (mousedown)="onDown($event)"
           (click)="onStageClick($event)"
+          (wheel)="onWheel($event)"
         >
-          @if (!zoomed()) {
-            <img class="fit" [src]="shown(p)" [alt]="p.name" draggable="false" />
-            @if (before()) {
-              <span class="pill pill-tonal absolute top-3 left-3">Original</span>
+          @let b = box();
+          <div
+            class="photo"
+            [class.anim]="animate()"
+            [style.left.px]="b.x"
+            [style.top.px]="b.y"
+            [style.width.px]="b.w"
+            [style.height.px]="b.h"
+          >
+            <img [src]="shown(p)" [alt]="p.name" draggable="false" />
+            @if (fullUrl(); as u) {
+              <!-- Keyed by URL: a new edit drops the old full image at once instead of showing it stale. -->
+              @for (x of [u]; track x) {
+                <img [src]="x" alt="" draggable="false" />
+              }
             }
-          } @else {
-            <div
-              class="one"
-              [style.width.px]="natural().w"
-              [style.height.px]="natural().h"
-              [style.transform]="pan()"
+          </div>
+          @if (before()) {
+            <span class="pill pill-tonal absolute top-3 left-3">Original</span>
+          }
+          @if (zoomed()) {
+            <button
+              class="pill pill-tonal absolute bottom-3 left-3 tabular-nums"
+              title="Back to fit · Ctrl+0 · Esc"
+              (click)="$event.stopPropagation(); fit(true)"
             >
-              <img [src]="library.thumbUrl(p, 1600)" alt="" draggable="false" />
-              <img [src]="library.fullUrl(p)" [alt]="p.name" draggable="false" />
-            </div>
+              {{ percent() }} %
+            </button>
           }
         </div>
         @if (ui.state().editPanel) {
@@ -119,19 +137,21 @@ const STRIP = 40
     .stage.zoomed {
       cursor: grab;
     }
-    .fit {
-      position: absolute;
-      inset: 12px;
-      width: calc(100% - 24px);
-      height: calc(100% - 24px);
-      object-fit: contain;
+    .stage.zoomed:active {
+      cursor: grabbing;
     }
-    .one {
+    .photo {
       position: absolute;
-      left: 0;
-      top: 0;
     }
-    .one img {
+    /* Clicks, Space and the keys glide; the wheel and drags follow the hand directly. */
+    .photo.anim {
+      transition:
+        left 180ms cubic-bezier(0.2, 0.7, 0.2, 1),
+        top 180ms cubic-bezier(0.2, 0.7, 0.2, 1),
+        width 180ms cubic-bezier(0.2, 0.7, 0.2, 1),
+        height 180ms cubic-bezier(0.2, 0.7, 0.2, 1);
+    }
+    .photo img {
       position: absolute;
       inset: 0;
       width: 100%;
@@ -189,14 +209,52 @@ export class PhotoView {
     return this.library.thumbUrl(p, 1600)
   }
 
-  protected readonly zoomed = signal(false)
-  /** Top-left of the 100 % image within the stage, in CSS px. */
+  /** Zoom as a factor of 100 % (1 = one image pixel per screen pixel); null = fit. */
+  private readonly zoom = signal<number | null>(null)
+  /** Top-left of the photo in the stage while zoomed, in CSS px. */
   private readonly offset = signal({ x: 0, y: 0 })
-  protected readonly pan = computed(() => `translate(${this.offset().x}px, ${this.offset().y}px)`)
-  /** 100 % = one image pixel per screen pixel. */
+  protected readonly animate = signal(false)
+  private readonly stageSize = signal({ w: 0, h: 0 })
+
+  /** 100 %, in CSS px: one image pixel per device pixel. */
   protected readonly natural = computed(() => {
     const p = this.photo()
     return { w: (p?.width ?? 1600) / devicePixelRatio, h: (p?.height ?? 1067) / devicePixelRatio }
+  })
+  /** The zoom at which the photo fits the stage (with a margin); never above 100 %. */
+  private readonly fitZoom = computed(() => {
+    const { w, h } = this.stageSize()
+    const n = this.natural()
+    if (!w || !h) return 1
+    return Math.min(1, (w - 24) / n.w, (h - 24) / n.h)
+  })
+  private readonly current = computed(() => this.zoom() ?? this.fitZoom())
+  readonly zoomed = computed(() => this.zoom() !== null)
+  protected readonly percent = computed(() => Math.round(this.current() * 100))
+
+  /** Where the photo is drawn in the stage: centered when it fits, else where panning left it. */
+  protected readonly box = computed(() => {
+    const z = this.current()
+    const n = this.natural()
+    const w = n.w * z
+    const h = n.h * z
+    const { w: sw, h: sh } = this.stageSize()
+    const o = this.zoom() === null ? { x: (sw - w) / 2, y: (sh - h) / 2 } : this.offset()
+    return { x: o.x, y: o.y, w, h }
+  })
+
+  /**
+   * The full-resolution image, once the zoom shows more pixels than the base image has (the 1600 px
+   * thumbnail, or the live render at the stage's size while editing). With an edit, it's the export-quality
+   * render of the saved recipe.
+   */
+  protected readonly fullUrl = computed(() => {
+    const p = this.photo()
+    if (!p || this.before() || this.zoom() === null) return null
+    const editing = this.ui.state().editPanel && this.develop.preview()?.photoId === p.id
+    const base = editing ? this.develop.size() : 1600
+    const shownEdge = Math.max(p.width ?? 0, p.height ?? 0) * this.current()
+    return shownEdge > base * 1.1 ? this.library.fullUrl(p) : null
   })
 
   protected readonly strip = computed(() => {
@@ -251,14 +309,20 @@ export class PhotoView {
     inject(DestroyRef).onDestroy(() => this.develop.close())
 
     // Previews are rendered at the size the stage shows them (device pixels), capped at the proxy's 2560.
-    const observer = new ResizeObserver(([e]) =>
+    const observer = new ResizeObserver(([e]) => {
+      this.stageSize.set({ w: e.contentRect.width, h: e.contentRect.height })
       this.develop.size.set(
         Math.min(2560, Math.max(e.contentRect.width, e.contentRect.height) * devicePixelRatio),
-      ),
-    )
+      )
+      // A resized window keeps a zoomed photo inside the stage.
+      const z = untracked(this.zoom)
+      if (z !== null) this.offset.update((o) => this.clamp(o.x, o.y, z))
+    })
     effect((cleanup) => {
       const el = this.stage()?.nativeElement
       if (!el) return
+      // Measured right away too: the observer's first report waits for a frame (and a hidden window draws none).
+      untracked(() => this.stageSize.set({ w: el.clientWidth, h: el.clientHeight }))
       observer.observe(el)
       cleanup(() => observer.unobserve(el))
     })
@@ -278,7 +342,8 @@ export class PhotoView {
     const i = Math.max(0, Math.min(photos.length - 1, index))
     this.index.set(i)
     this.currentId = photos[i].id
-    this.zoomed.set(false)
+    this.animate.set(false)
+    this.zoom.set(null)
     // Preload the neighbours' 1600 px versions.
     for (const d of [1, -1, 2]) {
       const n = photos[i + d]
@@ -294,7 +359,28 @@ export class PhotoView {
   protected readonly exif = exifLine
 
   protected onKey(e: KeyboardEvent) {
-    if (e.ctrlKey || e.altKey || e.metaKey) return
+    // Ctrl+0 fit, Ctrl+1 100 %, Ctrl+= / Ctrl+- step (by physical key, like the digits elsewhere).
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
+      const center = this.center()
+      const zoomKeys: Record<string, () => void> = {
+        Digit0: () => this.fit(true),
+        Numpad0: () => this.fit(true),
+        Digit1: () => this.zoomTo(1, center, true),
+        Numpad1: () => this.zoomTo(1, center, true),
+        Equal: () => this.zoomTo(this.current() * 1.25, center, true),
+        NumpadAdd: () => this.zoomTo(this.current() * 1.25, center, true),
+        Minus: () => this.zoomTo(this.current() / 1.25, center, true),
+        NumpadSubtract: () => this.zoomTo(this.current() / 1.25, center, true),
+      }
+      const zoomAction = zoomKeys[e.code]
+      if (zoomAction) {
+        e.preventDefault()
+        e.stopPropagation()
+        zoomAction()
+      }
+      return
+    }
+    if (e.altKey) return
     // A focused slider or value box in the Edit panel keeps its own keys (arrows step the slider).
     if (e.target instanceof HTMLInputElement) return
     const keys: Record<string, () => void> = {
@@ -307,7 +393,7 @@ export class PhotoView {
       ' ': () => this.toggleZoom(),
       b: () => this.before.set(true),
       B: () => this.before.set(true),
-      Escape: () => (this.zoomed() ? this.zoomed.set(false) : this.close.emit(this.photo()!)),
+      Escape: () => (this.zoomed() ? this.fit(true) : this.close.emit(this.photo()!)),
     }
     const action = keys[e.key]
     if (!action) return
@@ -316,53 +402,94 @@ export class PhotoView {
     action()
   }
 
-  /** 100 % around a point of the stage (its center from the keyboard). */
-  private toggleZoom(at?: { x: number; y: number }) {
-    if (this.zoomed()) {
-      this.zoomed.set(false)
-      return
-    }
-    const stage = this.stage()?.nativeElement
-    const p = this.photo()
-    if (!stage || !p) return
-    const rect = stage.getBoundingClientRect()
-    const point = at ?? { x: rect.width / 2, y: rect.height / 2 }
-    // Where that point is on the fitted photo, as a fraction of the photo…
-    const fitScale = Math.min((rect.width - 24) / (p.width ?? 1), (rect.height - 24) / (p.height ?? 1))
-    const fitW = (p.width ?? 1) * fitScale
-    const fitH = (p.height ?? 1) * fitScale
-    const fx = Math.max(0, Math.min(1, (point.x - (rect.width - fitW) / 2) / fitW))
-    const fy = Math.max(0, Math.min(1, (point.y - (rect.height - fitH) / 2) / fitH))
-    // …stays under it at 100 %.
-    const { w, h } = this.natural()
-    this.offset.set(this.clamp(point.x - fx * w, point.y - fy * h))
-    this.zoomed.set(true)
+  private center() {
+    const { w, h } = this.stageSize()
+    return { x: w / 2, y: h / 2 }
   }
 
-  private clamp(x: number, y: number) {
-    const stage = this.stage()?.nativeElement
-    if (!stage) return { x, y }
-    const { w, h } = this.natural()
-    const sw = stage.clientWidth
-    const sh = stage.clientHeight
-    // Smaller than the stage: centered; bigger: no gap at the edges.
+  fit(animate = false) {
+    this.animate.set(animate)
+    this.zoom.set(null)
+  }
+
+  /**
+   * Zooms to `z` (clamped between fit and 800 %) keeping the image point under `at` (stage px) where it is.
+   * Reaching fit or below snaps back to fit.
+   */
+  private zoomTo(z: number, at: { x: number; y: number }, animate = false) {
+    const fit = this.fitZoom()
+    this.animate.set(animate)
+    if (z <= fit * 1.0001) {
+      this.zoom.set(null)
+      return
+    }
+    const next = Math.min(MAX_ZOOM, z)
+    const b = this.box()
+    const z0 = this.current()
+    // The image point under the cursor, in 100 % pixels…
+    const ix = (at.x - b.x) / z0
+    const iy = (at.y - b.y) / z0
+    // …stays under it.
+    this.offset.set(this.clamp(at.x - ix * next, at.y - iy * next, next))
+    this.zoom.set(next)
+  }
+
+  /** Space / a click: 100 % at that spot (twice that for a photo smaller than the stage), or back to fit. */
+  private toggleZoom(at?: { x: number; y: number }) {
+    if (this.zoomed()) this.fit(true)
+    else this.zoomTo(Math.max(1, this.fitZoom() * 2), at ?? this.center(), true)
+  }
+
+  /** Smaller than the stage: centered; bigger: no gap at the edges. */
+  private clamp(x: number, y: number, z: number) {
+    const { w: sw, h: sh } = this.stageSize()
+    const n = this.natural()
+    const w = n.w * z
+    const h = n.h * z
     return {
       x: w <= sw ? (sw - w) / 2 : Math.min(0, Math.max(sw - w, x)),
       y: h <= sh ? (sh - h) / 2 : Math.min(0, Math.max(sh - h, y)),
     }
   }
 
+  /**
+   * Ctrl+wheel (a trackpad pinch arrives as one too) zooms around the cursor: about 16 % per mouse-wheel
+   * notch, continuously for a pinch. Without Ctrl, a zoomed photo pans (Shift turns the wheel sideways).
+   */
+  protected onWheel(e: WheelEvent) {
+    const lines = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1
+    const dx = e.deltaX * lines
+    const dy = e.deltaY * lines
+    const rect = this.stage()!.nativeElement.getBoundingClientRect()
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault()
+      this.zoomTo(this.current() * Math.exp(-dy * 0.0015), {
+        x: e.clientX - rect.left,
+        y: e.clientY - rect.top,
+      })
+      return
+    }
+    const z = this.zoom()
+    if (z === null) return
+    e.preventDefault()
+    this.animate.set(false)
+    const [px, py] = e.shiftKey ? [dy, dx] : [dx, dy]
+    this.offset.update((o) => this.clamp(o.x - px, o.y - py, z))
+  }
+
   protected onDown(e: MouseEvent) {
     if (e.button !== 0) return
     this.host.nativeElement.focus({ preventScroll: true })
-    if (!this.zoomed()) return
+    const z = this.zoom()
+    if (z === null) return
+    this.animate.set(false)
     const o = this.offset()
     this.dragging = { x: e.clientX, y: e.clientY, ox: o.x, oy: o.y, moved: false }
     const move = (m: MouseEvent) => {
       const d = this.dragging
       if (!d) return
       if (Math.abs(m.clientX - d.x) + Math.abs(m.clientY - d.y) > 3) d.moved = true
-      this.offset.set(this.clamp(d.ox + m.clientX - d.x, d.oy + m.clientY - d.y))
+      this.offset.set(this.clamp(d.ox + m.clientX - d.x, d.oy + m.clientY - d.y, this.zoom() ?? z))
     }
     const up = () => {
       window.removeEventListener('mousemove', move)

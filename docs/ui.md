@@ -90,7 +90,9 @@ apps aren't on Mobbin, so culling is designed from first principles). Reference 
   | Ctrl+Z / Ctrl+Y | undo / redo a mark |
   | Enter / Esc | open (photo view, or survey for a collapsed burst) / one step back |
   | Alt+← / Alt+→, mouse back / forward | back / forward between the grid, a survey and a photo, like pages |
-  | Space or click | photo view: 100 % at the cursor (drag to pan); Esc / Space back to fit |
+  | Space or click | photo view: 100 % at that spot, or back to fit (animated) |
+  | Ctrl+scroll / pinch | photo view: smooth zoom around the cursor, fit to 800 %; scroll and drag pan |
+  | Ctrl+0 / Ctrl+1 / Ctrl+= / Ctrl+- | photo view: fit / 100 % / zoom in / out (Esc also goes back to fit) |
   | N | survey the selection side by side |
   | S | expand / collapse the burst in focus |
   | F | photo view: filmstrip on/off |
@@ -104,7 +106,8 @@ apps aren't on Mobbin, so culling is designed from first principles). Reference 
   back to the grid lands on the photo you were looking at.
 - **Survey** (N, or a burst): the photos tiled as large as they fit. Rejected tiles dim but stay, so an undo
   doesn't reshuffle them. (A separate 2-up Compare with locked zoom is left for later; survey covers it.)
-- **Photo view:** the 1600 px thumbnail at once, the full file for 100 % (TIFFs rendered once to a full-size
+- **Photo view:** zoom is continuous (a pill shows the percentage; click it for fit); the full-resolution image
+  loads only once the zoom shows more pixels than the base image has. The 1600 px thumbnail at once, the full file for 100 % (TIFFs rendered once to a full-size
   JPEG and cached), neighbours preloaded; header with name and EXIF, marks and hints; filmstrip below. The
   survey's header shows the same for the tile in focus. A file without EXIF (exports and edits from other
   tools often have none) says so instead of showing a blank.
