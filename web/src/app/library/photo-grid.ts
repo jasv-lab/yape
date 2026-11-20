@@ -15,6 +15,7 @@ import {
 } from '@angular/core'
 import { HINT_TEXT } from '../culling/marks-badges'
 import { Icon } from '../ui/icon'
+import { Claude } from '../core/claude'
 import { Library, Photo } from './library'
 
 const GAP = 4
@@ -65,7 +66,7 @@ const WHEEL_STEP = 40
         >
           <img [src]="library.thumbUrl(p, thumbRes())" [alt]="p.name" decoding="async" draggable="false" />
 
-          @if (p.flag !== 0 || p.label) {
+          @if (p.flag !== 0 || p.label || touchedBy(p)) {
             <div class="marks top">
               @if (p.flag > 0) {
                 <span class="pill pill-sm pill-icon pill-pick" title="Picked"
@@ -77,6 +78,20 @@ const WHEEL_STEP = 40
                 /></span>
               }
               <span class="flex-1"></span>
+              @if (touchedBy(p); as change) {
+                <!-- Re-created per change, so a new change by Claude flashes it again. -->
+                @for (c of [change]; track c) {
+                  <span
+                    class="pill pill-sm pill-icon claude-mark"
+                    [class.fresh]="claude.isFresh(c)"
+                    [title]="
+                      (isCover(p) ? 'Claude changed frames of this burst' : 'Changed by Claude') +
+                      (claude.changeLabel(c) ? ': ' + claude.changeLabel(c) : '')
+                    "
+                    ><y-icon name="ai" [size]="11"
+                  /></span>
+                }
+              }
               @if (p.label) {
                 <span
                   class="pill pill-sm pill-icon label"
@@ -115,6 +130,21 @@ const WHEEL_STEP = 40
     </div>
   `,
   styles: `
+    /* Touched by Claude (docs/ui.md §7): a sparkle — a shape, so it can't pass for the blue label — that
+       flashes with a halo once when the change arrives. */
+    .claude-mark {
+      color: var(--accent);
+    }
+    .claude-mark.fresh {
+      animation: claude-touch 2.4s ease-out;
+    }
+    @keyframes claude-touch {
+      0%,
+      30% {
+        transform: scale(1.35);
+        box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 45%, transparent);
+      }
+    }
     .cell {
       position: absolute;
       top: 0;
@@ -190,6 +220,18 @@ const WHEEL_STEP = 40
 })
 export class PhotoGrid {
   protected readonly library = inject(Library)
+  protected readonly claude = inject(Claude)
+  /** Burst id → Claude's latest change to any of its frames, so a collapsed burst's cover shows it too. */
+  private readonly burstTouched = computed(() => {
+    const touched = this.claude.touched()
+    const bursts = new Map<number, number>()
+    if (!touched.size) return bursts
+    for (const p of this.library.filtered()) {
+      const change = p.burst && touched.get(p.id)
+      if (change && change > (bursts.get(p.burst!.id) ?? 0)) bursts.set(p.burst!.id, change)
+    }
+    return bursts
+  })
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef)
 
   readonly photos = input.required<Photo[]>()
@@ -336,6 +378,11 @@ export class PhotoGrid {
   /** Auto-advance after a mark. */
   advance() {
     this.focusAt(this.focusIndex() + 1)
+  }
+
+  /** The change of Claude's to mark this tile with (a cover stands for its whole burst). */
+  protected touchedBy(p: Photo): number | undefined {
+    return this.isCover(p) ? this.burstTouched().get(p.burst!.id) : this.claude.touched().get(p.id)
   }
 
   /** A collapsed burst's cover, standing in for its frames (not while a filter shows every frame). */

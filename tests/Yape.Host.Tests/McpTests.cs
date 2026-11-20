@@ -90,9 +90,13 @@ public sealed class McpTests : IDisposable
         var beforeRecipes = recipes.Set([new PhotoRecipe(id, new Recipe { Look = "mono-classic" })]);
         log.Record("Edited", 1, beforeRecipes: beforeRecipes);
 
+        Assert.Equal(new Dictionary<long, long> { [id] = 2 }, log.Touched()); // the latest change to it
+
         Assert.Equal("Edited", log.UndoLast()!.Label);
         Assert.True(develop.Get(id).IsNeutral);
+        Assert.Equal(new Dictionary<long, long> { [id] = 1 }, log.Touched());
         Assert.Equal("Rejected", log.UndoLast()!.Label);
+        Assert.Empty(log.Touched());
         var p = library.Photos(null).Single();
         Assert.Equal((3, 1, "Green"), (p.Rating, p.Flag, p.Label));
         Assert.Null(log.UndoLast());

@@ -36,6 +36,10 @@ export class Claude {
   /** A tool call came in moments ago: the pill's dot pulses. */
   readonly working = signal(false)
   private readonly now = signal(Date.now())
+  /** Photo id → the id of Claude's latest change to it (undone changes drop out). */
+  readonly touched = signal(new Map<number, number>())
+  /** When changes arrived live (not on load), so only those flash in the grid. */
+  private readonly arrived = new Map<number, number>()
 
   readonly present = computed(() => {
     const s = this.status()
@@ -54,13 +58,25 @@ export class Claude {
     this.events.connected$
       .pipe(
         startWith(null),
-        switchMap(() => this.http.get<ClaudeStatus>('/api/claude').pipe(catchError(() => of(null)))),
+        switchMap(() =>
+          this.http
+            .get<{ status: ClaudeStatus; touched: Record<string, number> }>('/api/claude')
+            .pipe(catchError(() => of(null))),
+        ),
         takeUntilDestroyed(destroy),
       )
-      .subscribe((s) => s && this.status.set(s))
+      .subscribe((r) => {
+        if (!r) return
+        this.status.set(r.status)
+        this.touched.set(toMap(r.touched))
+      })
     claude$.pipe(takeUntilDestroyed(destroy)).subscribe((e) => {
       this.status.set(e.status)
       this.now.set(Date.now())
+      if (!e.touched) return // reads don't carry it
+      const known = new Set(this.touched().values())
+      for (const c of Object.values(e.touched)) if (!known.has(c)) this.arrived.set(c, Date.now())
+      this.touched.set(toMap(e.touched))
     })
 
     // The dot pulses while tool calls keep coming, and settles 1.5 s after the last one.
@@ -78,6 +94,17 @@ export class Claude {
     destroy.onDestroy(() => clearInterval(tick))
   }
 
+  /** Whether a change came in moments ago (its dots flash once when they're drawn). */
+  isFresh(change: number) {
+    const at = this.arrived.get(change)
+    return at !== undefined && Date.now() - at < 4000
+  }
+
+  /** The label of a change, while it's among the recent ones the status lists. */
+  changeLabel(change: number) {
+    return this.status()?.changes.find((c) => c.id === change)?.label
+  }
+
   /** Undoes Claude's most recent change (its marks or edits go back to what they were before). */
   undoLast() {
     this.http.post<{ undone: ClaudeChange }>('/api/claude/undo', {}).subscribe({
@@ -85,4 +112,8 @@ export class Claude {
       error: (e) => this.notices.show(errorText(e), 'error'),
     })
   }
+}
+
+function toMap(touched: Record<string, number>) {
+  return new Map(Object.entries(touched).map(([id, change]) => [Number(id), change] as const))
 }

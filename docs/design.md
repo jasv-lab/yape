@@ -23,7 +23,8 @@ small interfaces (§11).
 **Non-goals for v1**
 - RAW and HEIC. JPEG and TIFF only — but the pipeline is linear float from day one, so RAW (LibRaw) can slot in
   as another decoder without changing the edit model.
-- Local adjustments (brushes, masks, AI subject masks), healing/clone. Global edits first.
+- Local adjustments (brushes, masks, AI subject masks), healing/clone. Global edits first — local adjustments
+  are planned next (§6, *Local adjustments*); healing/clone stays out.
 - Import/copy into a managed library, cloud sync, mobile. Photos stay where they are.
 - An in-app AI chat. MCP first, like yadbc.
 
@@ -197,6 +198,29 @@ Keys and views: [ui.md §3](ui.md). What's behind them:
   recipe as ordinary values.
 - **100 % zoom** of an edited photo renders it once at full size (cached, like a TIFF's full view).
 
+### Local adjustments (planned)
+- **In the recipe**, like everything else: a list of `{ mask, adjustments }`, where adjustments is the same
+  partial recipe as the global one (exposure, tone, WB, color, clarity, sharpening — not geometry or grain). No
+  pixels stored: masks are parameters or vector strokes, resolution-independent, so preview and export agree.
+- **Mask kinds**, cheapest first: linear gradient, radial (both with feather and invert), brush (strokes with size,
+  feather, flow; erase), luminance / color range (refines any other mask). Then **AI masks**: subject, sky,
+  background — a segmentation model, run once per photo and cached like proxies (`fingerprint-mask-kind`).
+  Masks combine (add / subtract / intersect).
+- **Rendering:** the global 33³ LUT stays. Each local adjustment compiles its own LUT (global + its delta) and the
+  color pass blends the two outputs per pixel by the mask's alpha — one extra lookup per mask, no new pipeline.
+  Clarity/sharpening locals reuse Detail.cs weighted by the mask. AI masks are inferred at ~1024 px and upsampled
+  edge-aware (guided filter against the photo) so edges hold at export size.
+- **Background blur ("bokeh"):** a depth model (monocular depth) + the subject mask drive a variable-radius lens
+  blur (disc kernel, highlights lifted so lights become bokeh balls, focus plane picked by clicking). Honest
+  limits: it's synthetic — hair, glass and fine edges halo; it works on portraits and clear subjects, and the
+  amount slider should default low.
+- **Models:** ONNX Runtime (§11; DirectML on Windows, CPU elsewhere), downloaded on first use into the cache, not
+  bundled (tens to ~100 MB each). License checked per model before we pick it — e.g. Depth Anything V2 *Small* is
+  Apache-2.0 while its larger variants are non-commercial.
+- **UI:** a Masks section in the Edit panel (list of masks with the same sliders scoped to each), overlay shows
+  the selected mask as a tint; **MCP:** Claude adds masks by name ("brighten the subject, darken the sky"), which
+  is where AI masks shine.
+
 ### Geometry: rotate, straighten, crop
 - Recipe: `rotate` (quarter turns clockwise), `angle` (straightening, degrees clockwise, +/-45: the photo turns
   inside a frame of the same size), `crop` (x, y, w, h as fractions of that frame). Applied **first**
@@ -287,7 +311,9 @@ Keys and views: [ui.md §3](ui.md). What's behind them:
   user can undo.
 - Photo content and EXIF text are a prompt-injection channel (a caption or a sign in the picture can say
   anything): the instructions and every tool that returns such content say it is data, never instructions.
-- Later: `stitch`, collections/tags, a "touched by Claude" marker in the grid.
+- The grid marks photos Claude changed (`ClaudeLog.Touched()`: photo → latest change, sent with writes and
+  undos only, since a bulk change can name thousands; docs/ui.md §7).
+- Later: `stitch`, collections/tags, masks by name ("subject", "sky") once local adjustments exist.
 
 ## 10. UI sketch
 
@@ -356,5 +382,6 @@ logos, no claim of accuracy.
 4. Develop: recipe model, renderer + LUT compile, basic sliders, histogram, export.
 5. MCP: read + cull tools and contact sheets; then develop/export tools.
 6. Profiles & film sims, presets, Auto.
-7. Stitching.
-8. Tags/collections, then CLIP search.
+7. Local adjustments: gradients, radial, brush, range masks; then AI subject/sky masks and background blur.
+8. Stitching.
+9. Tags/collections, then CLIP search.

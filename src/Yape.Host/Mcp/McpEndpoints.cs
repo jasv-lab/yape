@@ -24,7 +24,7 @@ public static class McpEndpoints
         });
 
         // What Claude changed this session, and undoing the most recent change.
-        app.MapGet("/api/claude", (ClaudeLog log) => log.Status());
+        app.MapGet("/api/claude", (ClaudeLog log) => new { status = log.Status(), touched = log.Touched() });
         app.MapPost("/api/claude/undo", (ClaudeLog log) =>
             log.UndoLast() is { } undone ? Results.Ok(new { undone }) : Results.NotFound(new { error = "Nothing of Claude's to undo." }));
     }

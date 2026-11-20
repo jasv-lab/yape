@@ -37,7 +37,7 @@ public sealed class ClaudeLog(MarksService marks, RecipeService recipes, Events 
             _entries.AddFirst(new Entry(change, beforeMarks ?? [], beforeRecipes ?? []));
             while (_entries.Count > Keep) _entries.RemoveLast();
         }
-        events.Publish(new { type = "claude", status = Status() });
+        events.Publish(new { type = "claude", status = Status(), touched = Touched() });
     }
 
     /// <summary>Puts back what Claude's most recent change replaced; null if there's nothing to undo.</summary>
@@ -52,7 +52,7 @@ public sealed class ClaudeLog(MarksService marks, RecipeService recipes, Events 
         }
         marks.Restore(entry.Marks);
         if (entry.Recipes.Count > 0) recipes.Set(entry.Recipes);
-        events.Publish(new { type = "claude", status = Status() });
+        events.Publish(new { type = "claude", status = Status(), touched = Touched() });
         return entry.Change;
     }
 
@@ -65,5 +65,21 @@ public sealed class ClaudeLog(MarksService marks, RecipeService recipes, Events 
                 changes = _entries.Select(e => e.Change).Take(20).ToList(),
                 total = _entries.Count,
             };
+    }
+
+    /// <summary>
+    /// Photo id → the id of Claude's latest change to it, for the grid's "touched by Claude" dot. Undone changes
+    /// drop out. Only sent with writes and undos (not with every read), since a bulk change can name thousands.
+    /// </summary>
+    public Dictionary<long, long> Touched()
+    {
+        var touched = new Dictionary<long, long>();
+        lock (_lock)
+            foreach (var e in _entries) // newest first: the first change seen per photo is its latest
+            {
+                foreach (var m in e.Marks) touched.TryAdd(m.Id, e.Change.Id);
+                foreach (var r in e.Recipes) touched.TryAdd(r.Id, e.Change.Id);
+            }
+        return touched;
     }
 }

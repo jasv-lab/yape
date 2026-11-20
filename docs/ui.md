@@ -181,7 +181,11 @@ out Lightroom's `\` for before/after.
   changes this session, and ↶ to undo the latest. Clicking it lists the changes, newest first ("4 stars,
   picked · 1 photo"), with *Undo the latest*. The palette has *Undo Claude's last change* too. Claude's changes
   are separate from your Ctrl+Z history.
-- What Claude changes shows up live in the grid (the same marks / recipes events as your own edits).
+- What Claude changes shows up live in the grid (the same marks / recipes events as your own edits), and the
+  photos it changed carry a small **sparkle mark** (top right, before the color label: a shape, so it can't pass
+  for the blue label). It flashes with a halo once when the change arrives, then stays for the session; a
+  collapsed burst's cover carries it when Claude changed any of its frames. The tooltip names the change; undoing
+  it takes the mark away (or back to Claude's previous change to that photo).
 - When Claude renders previews or contact sheets, nothing pops up in the window; you only see committed changes.
 
 ## 8. Look and feel
