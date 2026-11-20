@@ -132,7 +132,12 @@ out Lightroom's `\` for before/after.
   (Shift+A) and **Reset**, then the sections in the order you'd work: **Light** (Exposure, Contrast,
   Highlights, Shadows, Whites, Blacks), **Color** (Temperature, Tint, Vibrance, Saturation), **Detail**
   (Clarity, Sharpening), **Effects** (Vignette, Grain). Sections collapse (remembered); a section's reset shows
-  only when something in it moved. Look picker, crop, curve and per-hue mixer: next.
+  only when something in it moved. Crop, curve and per-hue mixer: next.
+- **Look** (between Auto/Reset and Light): tabs All / Color / B&W / Imported, a 3-column grid of live tiles of
+  this photo through each look with the rest of the edit applied (re-rendered when the edit settles, not on
+  every slider step). **Hover** tries a look on the big photo; **click** picks it (one undo step) and shows its
+  **Amount** slider (double-click resets to 100). The section header names the current look; its reset removes
+  it. *Add .cube...* opens the folder for your own LUTs.
 - **Sliders** (Visual Electric / Telegram): label left, value right, accent-colored once moved; bipolar ones
   fill from the center; Temperature, Tint and Saturation show their colors on the track. Double-click resets;
   click the value to type one; arrow keys step a focused slider (the photo view leaves arrows to it).

@@ -4,6 +4,7 @@ import { UiState } from '../core/ui-state'
 import { Icon } from '../ui/icon'
 import { Develop, Recipe, Section, SECTIONS } from './develop'
 import { HistogramView } from './histogram'
+import { LookPicker } from './look-picker'
 import { Slider } from './slider'
 
 /**
@@ -14,7 +15,7 @@ import { Slider } from './slider'
 @Component({
   selector: 'y-edit-panel',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Icon, Slider, HistogramView],
+  imports: [Icon, Slider, HistogramView, LookPicker],
   host: { class: 'flex w-[300px] shrink-0 flex-col overflow-y-auto border-l border-line bg-bg pb-4' },
   template: `
     <y-histogram [data]="develop.preview()?.histogram ?? null" />
@@ -35,6 +36,8 @@ import { Slider } from './slider'
         <y-icon name="refresh" [size]="14" />Reset
       </button>
     </div>
+
+    <y-look-picker />
 
     @for (s of sections; track s.id) {
       <section class="border-t border-line">

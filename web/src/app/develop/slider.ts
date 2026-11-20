@@ -26,7 +26,7 @@ import { SliderDef } from './develop'
       } @else {
         <button
           class="val"
-          [class.on]="value() !== 0"
+          [class.on]="value() !== (def().neutral ?? 0)"
           (click)="typing.set(true)"
           title="Click to type a value"
         >
@@ -122,7 +122,8 @@ export class Slider {
   })
 
   protected reset() {
-    if (this.value() !== 0) this.changed.emit({ value: 0, phase: 'set' })
+    const neutral = this.def().neutral ?? 0
+    if (this.value() !== neutral) this.changed.emit({ value: neutral, phase: 'set' })
   }
 
   protected typed(text: string) {

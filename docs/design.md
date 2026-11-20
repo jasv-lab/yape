@@ -197,6 +197,26 @@ Keys and views: [ui.md §3](ui.md). What's behind them:
   recipe as ordinary values.
 - **100 % zoom** of an edited photo renders it once at full size (cached, like a TIFF's full view).
 
+### Looks (`Develop/Looks/`)
+- A look is a styling step on display-referred (sRGB-encoded) values, compiled into the same color LUT, so it
+  costs nothing per pixel. **Where it sits:** after white balance and exposure (they correct the photo), before
+  the tone and color sliders (they fine-tune on top), like a raw editor's profile. Its change is added in linear
+  light, so what exposure pushed past white survives for the highlights slider. **Look Amount** 0-100 % blends
+  it (stored only when not 100).
+- **Built-in, ours (MIT), 12 so far**, parametric rather than borrowed LUTs (`ParametricLook`): an optional
+  B&W channel mix (the "color filter"), monotone tone curves (master and per channel: where film-like color
+  crossovers come from), saturation, hue-band nudges and split toning in OKLab. Color: Natural Neg, Vivid Slide,
+  Muted Documentary, Faded Matte, Teal & Orange, Warm Print, Cool Morning, Punchy. B&W: Mono 400, Mono High
+  Contrast, Mono Red Filter, Mono Soft Sepia. Named for what they do, not after film stocks or camera makers'
+  simulations (trademarks, §12a).
+- **Imported:** any `.cube` 3D LUT dropped into `%AppData%/yape/looks` (picker: *Add .cube...* opens it)
+  shows up as a look, taken as sRGB in and out (photo LUTs; a log-video LUT will look flat, as anywhere).
+  That's the way in for spektrafilm renders, Fuji-recipe LUTs and the like without bundling them.
+- **Picker tiles** (`GET /img/look/{photo}/{look}?s=&r=`): the photo with the edit being made (passed in the
+  URL, so unsaved changes show too) through each look at full strength; 7-30 ms each from the kept proxy.
+- *Next:* favorites, presets (saved partial recipes), a curve and per-hue mixer in the panel, the generator
+  for datasheet-based film looks (§12a).
+
 ### Export (`Develop/Exporter.cs`)
 - JPEG (8-bit, quality) or **TIFF 16-bit** (Deflate), full size or a long edge, sRGB with the profile embedded,
   into a folder you choose (default `Pictures/yape exports`), never next to the originals by default, never

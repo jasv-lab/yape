@@ -54,9 +54,13 @@ public sealed class ColorLut
     {
         public readonly double GainR, GainG, GainB;
         public readonly double BlackPoint, WhitePoint, Shadows, Highlights, Contrast, Saturation, Vibrance;
+        public readonly Looks.ILook? Look;
+        public readonly double LookAmount;
 
         public Params(Recipe r)
         {
+            Look = Looks.LookCatalog.Get(r.Look);
+            LookAmount = (r.LookAmount ?? 100) / 100;
             // Temperature moves red against blue (±1 stop apart at the ends), tint green against magenta
             // (±0.35 stop), normalized so the luminance of a neutral gray stays put (white balance shouldn't
             // change brightness).
@@ -84,6 +88,18 @@ public sealed class ColorLut
         r *= p.GainR;
         g *= p.GainG;
         b *= p.GainB;
+
+        // The look styles the corrected photo; its change is added in linear light, so what exposure pushed
+        // past white survives for the highlights slider to bring back.
+        if (p.Look is { } look && p.LookAmount > 0)
+        {
+            double er = Encode(Math.Clamp(r, 0, 1)), eg = Encode(Math.Clamp(g, 0, 1)), eb = Encode(Math.Clamp(b, 0, 1));
+            double lr = er, lg = eg, lb = eb;
+            look.Apply(ref lr, ref lg, ref lb);
+            r += (Decode(lr) - Decode(er)) * p.LookAmount;
+            g += (Decode(lg) - Decode(eg)) * p.LookAmount;
+            b += (Decode(lb) - Decode(eb)) * p.LookAmount;
+        }
 
         // Tone: on luminance, in the encoded (perceptual) domain; the ratio goes back onto RGB.
         var y = WR * r + WG * g + WB * b;

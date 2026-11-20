@@ -70,6 +70,41 @@ public static class DevelopEndpoints
             return Results.Ok(await Task.Run(() => AutoTone.Suggest(proxy)));
         });
 
+        app.MapGet("/api/looks", () => Looks.LookCatalog.All().Select(l => new { l.Id, l.Name, l.Group, l.Description }));
+
+        // A look picker tile: the photo with its edit, through this look at full strength ("none": without one).
+        // Small and quick (the proxy shrunk once and kept); everything it depends on is in the URL, so the
+        // browser may keep it.
+        app.MapGet("/img/look/{id:long}/{look}", async (long id, string look, int? s, string? r, LibraryStore library, Proxies proxies, HttpContext ctx) =>
+        {
+            if (library.File(id) is not { } file) return Results.NotFound();
+            var size = Math.Clamp(((s ?? 192) + 63) / 64 * 64, 64, 512);
+            var src = await proxies.GetAsync(file.Path, file.Fingerprint, size);
+            // ?r=: the recipe being edited (maybe not saved yet), so the tiles match the big photo.
+            var basis = Recipe.FromJson(r) ?? file.Recipe;
+            var recipe = basis with { Look = look == "none" ? null : look, LookAmount = null };
+            var jpeg = await Task.Run(() => Renderer.Jpeg(Renderer.Apply(src, recipe.Clamped(), id), 80, optimize: false), ctx.RequestAborted);
+            ctx.Response.Headers.CacheControl = "private, max-age=31536000, immutable";
+            return Results.File(jpeg, "image/jpeg");
+        });
+
+        // Opens the folder imported looks (.cube files) go in, creating it first.
+        app.MapPost("/api/looks/reveal", () =>
+        {
+            Directory.CreateDirectory(Looks.LookCatalog.Folder);
+            var psi = OperatingSystem.IsWindows()
+                ? new ProcessStartInfo("explorer.exe") { ArgumentList = { Looks.LookCatalog.Folder } }
+                : new ProcessStartInfo("xdg-open") { ArgumentList = { Looks.LookCatalog.Folder } };
+            try
+            {
+                Process.Start(psi)?.Dispose();
+            }
+            catch (System.ComponentModel.Win32Exception)
+            {
+            }
+            return Results.NoContent();
+        });
+
         app.MapGet("/api/export/settings", (Exporter exporter) => new { folder = exporter.LastFolder });
 
         app.MapPost("/api/export/pick-folder", async (Exporter exporter) =>

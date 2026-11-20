@@ -15,6 +15,11 @@ public sealed record Recipe
 {
     public int Version { get; init; } = 1;
 
+    // Look (Develop/Looks): a styling step between the corrections (WB, exposure) and the fine-tuning sliders.
+    public string? Look { get; init; }
+    /// <summary>0–100 %; null = 100 (so a recipe that just picks a look stays short).</summary>
+    public double? LookAmount { get; init; }
+
     // Light
     public double Exposure { get; init; }
     public double Contrast { get; init; }
@@ -74,9 +79,14 @@ public sealed record Recipe
     public Recipe Clamped()
     {
         static double C(double v, double lo, double hi) => double.IsFinite(v) ? Math.Round(Math.Clamp(v, lo, hi), 2) : 0;
+        var look = string.IsNullOrWhiteSpace(Look) ? null : Look.Trim()[..Math.Min(Look.Trim().Length, 200)];
         return this with
         {
             Version = 1,
+            Look = look,
+            LookAmount = look is null || LookAmount is null || !double.IsFinite(LookAmount.Value) || LookAmount >= 100
+                ? null
+                : Math.Round(Math.Clamp(LookAmount.Value, 0, 100), 2),
             Exposure = C(Exposure, -5, 5),
             Contrast = C(Contrast, -100, 100),
             Highlights = C(Highlights, -100, 100),

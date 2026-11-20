@@ -9,7 +9,19 @@ import { errorText, Library } from '../library/library'
 import { Notices } from '../ui/notices'
 
 /** Develop/Recipe.cs: every slider 0 when untouched; absent = 0. */
-export type Recipe = Partial<Record<SliderKey, number>>
+export type Recipe = Partial<Record<SliderKey, number>> & {
+  /** A look's id (Develop/Looks): built-in, or 'cube:<file>' for an imported LUT. */
+  look?: string
+  /** 0–100; absent = 100. */
+  lookAmount?: number
+}
+
+export interface LookInfo {
+  id: string
+  name: string
+  group: 'Color' | 'B&W' | 'Imported'
+  description: string | null
+}
 
 export type SliderKey =
   | 'exposure'
@@ -35,6 +47,8 @@ export interface SliderDef {
   step: number
   /** A colored track (temperature, tint, saturation). */
   track?: string
+  /** Where double-click resets to, and what counts as untouched (0 unless said otherwise). */
+  neutral?: number
 }
 
 export interface Section {
@@ -91,8 +105,21 @@ export const SECTIONS: Section[] = [
 export const ALL_SLIDERS = SECTIONS.flatMap((s) => s.sliders)
 
 /** Without the zeros: what's stored and compared. */
+export const LOOK_AMOUNT: SliderDef = {
+  key: 'lookAmount' as SliderKey,
+  label: 'Amount',
+  min: 0,
+  max: 100,
+  step: 1,
+  neutral: 100,
+}
+
 export function clean(r: Recipe): Recipe {
   const out: Recipe = {}
+  if (r.look) {
+    out.look = r.look
+    if (r.lookAmount !== undefined && r.lookAmount !== 100) out.lookAmount = r.lookAmount
+  }
   for (const s of ALL_SLIDERS) if (r[s.key]) out[s.key] = r[s.key]
   return out
 }
@@ -129,6 +156,15 @@ export class Develop {
   /** The photo in the edit panel; null when the panel is closed. */
   readonly photoId = signal<number | null>(null)
   readonly recipe = signal<Recipe>({})
+  /** Hovering a look in the picker: shown on the photo (not saved) until the pointer leaves. */
+  readonly hoverLook = signal<string | null | undefined>(undefined)
+  /** What the preview renders: the recipe, with a hovered look tried on. */
+  private readonly previewRecipe = computed(() => {
+    const hover = this.hoverLook()
+    const r = this.recipe()
+    return hover === undefined ? r : { ...r, look: hover ?? undefined, lookAmount: undefined }
+  })
+  readonly looks = signal<LookInfo[]>([])
   /** A slider is being dragged: previews render at half size so they keep up. */
   readonly dragging = signal(false)
   /** Long edge the stage shows, in device pixels. */
@@ -149,7 +185,7 @@ export class Develop {
     // flight (HttpClient aborts it), so the newest slider position always wins.
     combineLatest([
       toObservable(this.photoId),
-      toObservable(this.recipe),
+      toObservable(this.previewRecipe),
       toObservable(this.size),
       toObservable(this.dragging),
     ])
@@ -255,6 +291,18 @@ export class Develop {
    * A slider moved. 'start' and 'end' bracket a drag (one undo step for the whole drag); 'set' is a
    * one-off change (typed value, double-click reset, arrow key).
    */
+  /** Picks a look (null: none) at full strength, as one undo step. */
+  setLook(id: string | null) {
+    this.hoverLook.set(undefined)
+    const name = id ? (this.looks().find((l) => l.id === id)?.name ?? id) : 'None'
+    this.replace({ ...this.recipe(), look: id ?? undefined, lookAmount: undefined }, `Look: ${name}`)
+  }
+
+  /** The looks the backend knows (built-in and imported .cube files); re-read when the picker opens. */
+  loadLooks() {
+    this.http.get<LookInfo[]>('/api/looks').subscribe((l) => this.looks.set(l))
+  }
+
   setValue(key: SliderKey, value: number, phase: 'start' | 'move' | 'end' | 'set') {
     if (phase === 'start') {
       this.gestureBefore = this.recipe()
@@ -269,7 +317,10 @@ export class Develop {
     this.dragging.set(false)
     const before = phase === 'set' ? prior : (this.gestureBefore ?? prior)
     this.gestureBefore = null
-    this.commit(before, ALL_SLIDERS.find((s) => s.key === key)!.label)
+    this.commit(
+      before,
+      key === LOOK_AMOUNT.key ? 'Look amount' : ALL_SLIDERS.find((s) => s.key === key)!.label,
+    )
   }
 
   /** Replaces the whole recipe (Auto, Reset, a section reset) as one undo step. */
