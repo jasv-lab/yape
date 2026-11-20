@@ -24,6 +24,14 @@ public static class DesktopWindow
         return picked?.FirstOrDefault(p => !string.IsNullOrWhiteSpace(p));
     }
 
+    /// <summary>The window full screen (no title bar, taskbar hidden) or back; false when there's no window.</summary>
+    public static bool SetFullScreen(bool on)
+    {
+        if (_window is not { } window) return false;
+        window.FullScreen = on;
+        return true;
+    }
+
     public static void Run(string url)
     {
         var window = _window = new PhotinoWindow()
@@ -50,4 +58,15 @@ public static class DesktopWindow
         window.WaitForClose();
         _window = null;
     }
+}
+
+public static class WindowEndpoints
+{
+    public sealed record FullScreenRequest(bool On);
+
+    // The photo view's full screen: the desktop window itself. Headless there's none (409): the UI uses the
+    // browser's own full screen instead.
+    public static void MapWindowEndpoints(this IEndpointRouteBuilder app) =>
+        app.MapPost("/api/window/fullscreen", (FullScreenRequest req) =>
+            DesktopWindow.SetFullScreen(req.On) ? Results.NoContent() : Results.Conflict(new { error = "No window." }));
 }

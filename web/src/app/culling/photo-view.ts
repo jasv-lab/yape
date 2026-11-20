@@ -12,6 +12,7 @@ import {
   untracked,
   viewChild,
 } from '@angular/core'
+import { HttpClient } from '@angular/common/http'
 import { UiState } from '../core/ui-state'
 import { Library, Photo } from '../library/library'
 import { exifLine } from '../library/photo-text'
@@ -55,6 +56,9 @@ const MAX_ZOOM = 8
         <span class="flex-1"></span>
         <y-marks-badges [photo]="p" />
         <span class="text-faint tabular-nums">{{ index() + 1 }} / {{ photos().length }}</span>
+        <button class="icon-btn" title="Full screen · F" (click)="toggleFullscreen()">
+          <y-icon name="maximize" [size]="15" />
+        </button>
         <button
           class="btn h-7"
           [class.btn-primary]="ui.state().editPanel"
@@ -109,6 +113,34 @@ const MAX_ZOOM = 8
         }
       </div>
 
+      @if (fullscreen()) {
+        <!-- Just the photo, edit included, as large as the screen: full resolution over the thumbnail. -->
+        <div
+          class="fs"
+          [class.idle]="idle()"
+          (mousemove)="wake()"
+          (click)="toggleFullscreen()"
+          (wheel)="$event.preventDefault()"
+        >
+          <img
+            [src]="before() ? library.originalUrl(p) : library.thumbUrl(p, 1600)"
+            alt=""
+            draggable="false"
+          />
+          @if (!before()) {
+            @for (u of [library.fullUrl(p)]; track u) {
+              <img [src]="u" [alt]="p.name" draggable="false" />
+            }
+          }
+          <div class="fs-caption">
+            <span>{{ p.name }}</span>
+            <span class="flex-1"></span>
+            <y-marks-badges [photo]="p" />
+            <span class="tabular-nums">{{ index() + 1 }} / {{ photos().length }}</span>
+          </div>
+        </div>
+      }
+
       @if (ui.state().filmstrip) {
         <div
           #stripBox
@@ -157,6 +189,41 @@ const MAX_ZOOM = 8
       width: 100%;
       height: 100%;
     }
+    .fs {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      background: #121212;
+      cursor: zoom-out;
+    }
+    .fs.idle {
+      cursor: none;
+    }
+    .fs img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+    /* Name, marks and position: there while the mouse moves, gone when it rests. */
+    .fs-caption {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 16px;
+      background: linear-gradient(transparent, rgb(0 0 0 / 0.55));
+      color: #ddd;
+      font-size: 12px;
+      transition: opacity 250ms;
+    }
+    .fs.idle .fs-caption {
+      opacity: 0;
+    }
     .frame {
       flex: 0 0 auto;
       height: 100%;
@@ -195,8 +262,16 @@ export class PhotoView {
   readonly index = signal(0)
   readonly photo = computed(() => this.photos()[this.index()] ?? null)
   protected readonly develop = inject(Develop)
+  private readonly http = inject(HttpClient)
   /** B held: the original, as shot. */
   protected readonly before = signal(false)
+  /** Full screen: just the photo (F). */
+  readonly fullscreen = signal(false)
+  /** Full screen and the mouse resting: cursor and caption hidden. */
+  protected readonly idle = signal(false)
+  private idleTimer = 0
+  /** Headless (a browser tab, no desktop window): the browser's own full screen is used instead. */
+  private browserFullscreen = false
 
   /**
    * What the stage shows: the original while B is held; the live render while editing (once it's for this
@@ -306,7 +381,20 @@ export class PhotoView {
       const open = this.ui.state().editPanel
       untracked(() => (open && p ? this.develop.open(p.id) : this.develop.close()))
     })
-    inject(DestroyRef).onDestroy(() => this.develop.close())
+    inject(DestroyRef).onDestroy(() => {
+      this.develop.close()
+      clearTimeout(this.idleTimer)
+      if (this.fullscreen()) this.toggleFullscreen()
+    })
+    // The browser's own Esc (headless full screen) ends ours too.
+    const onFsChange = () => {
+      if (this.browserFullscreen && !document.fullscreenElement && this.fullscreen()) {
+        this.browserFullscreen = false
+        this.fullscreen.set(false)
+      }
+    }
+    document.addEventListener('fullscreenchange', onFsChange)
+    inject(DestroyRef).onDestroy(() => document.removeEventListener('fullscreenchange', onFsChange))
 
     // Previews are rendered at the size the stage shows them (device pixels), capped at the proxy's 2560.
     const observer = new ResizeObserver(([e]) => {
@@ -326,6 +414,30 @@ export class PhotoView {
       observer.observe(el)
       cleanup(() => observer.unobserve(el))
     })
+  }
+
+  /**
+   * Full screen: the desktop window goes full screen (no title bar, no taskbar) and only the photo shows,
+   * at full resolution with its edit. ←/→ and the marks keep working; Esc, F or a click leave.
+   */
+  toggleFullscreen() {
+    const on = !this.fullscreen()
+    this.fullscreen.set(on)
+    this.wake()
+    this.http.post('/api/window/fullscreen', { on }).subscribe({
+      error: () => {
+        // No desktop window: the browser's full screen.
+        this.browserFullscreen = on
+        if (on) document.documentElement.requestFullscreen?.().catch(() => undefined)
+        else if (document.fullscreenElement) document.exitFullscreen().catch(() => undefined)
+      },
+    })
+  }
+
+  protected wake() {
+    this.idle.set(false)
+    clearTimeout(this.idleTimer)
+    this.idleTimer = window.setTimeout(() => this.idle.set(true), 1500)
   }
 
   toggleEdit() {
@@ -393,7 +505,12 @@ export class PhotoView {
       ' ': () => this.toggleZoom(),
       b: () => this.before.set(true),
       B: () => this.before.set(true),
-      Escape: () => (this.zoomed() ? this.fit(true) : this.close.emit(this.photo()!)),
+      Escape: () =>
+        this.fullscreen()
+          ? this.toggleFullscreen()
+          : this.zoomed()
+            ? this.fit(true)
+            : this.close.emit(this.photo()!),
     }
     const action = keys[e.key]
     if (!action) return

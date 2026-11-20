@@ -482,10 +482,25 @@ export class App {
             .subscribe({ error: (e) => this.notices.show(errorText(e), 'error') }),
       },
       {
+        id: 'view.fullscreen',
+        label: 'Full screen',
+        group: 'View',
+        icon: 'maximize',
+        shortcut: 'F',
+        when: () => this.mode() !== 'survey' && !!this.marks.target()?.current(),
+        run: () => {
+          if (this.mode() === 'photo') this.photoView()?.toggleFullscreen()
+          else {
+            this.openSingle(this.grid()!.focused()!)
+            setTimeout(() => this.photoView()?.toggleFullscreen())
+          }
+        },
+      },
+      {
         id: 'view.filmstrip',
         label: 'Toggle filmstrip',
         group: 'View',
-        shortcut: 'F',
+        shortcut: 'Shift+F',
         when: () => this.mode() === 'photo',
         run: () => this.ui.update({ filmstrip: !this.ui.state().filmstrip }),
       },

@@ -78,6 +78,7 @@ public static class Program
 
         app.MapGet("/api/ping", () => Results.Ok(new { ok = true }));
         app.MapUiStateEndpoints();
+        app.MapWindowEndpoints();
         app.MapUpdateEndpoints();
         app.MapLibraryEndpoints();
         app.MapCullingEndpoints();

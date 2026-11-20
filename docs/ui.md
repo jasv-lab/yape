@@ -95,7 +95,8 @@ apps aren't on Mobbin, so culling is designed from first principles). Reference 
   | Ctrl+0 / Ctrl+1 / Ctrl+= / Ctrl+- | photo view: fit / 100 % / zoom in / out (Esc also goes back to fit) |
   | N | survey the selection side by side |
   | S | expand / collapse the burst in focus |
-  | F | photo view: filmstrip on/off |
+  | F | full screen: just the photo with its edit; ←/→, marks and B work there; Esc, F or a click leave |
+  | Shift+F | photo view: filmstrip on/off |
 
 - **Auto-advance** after a flag or rating of one photo, on by default; toggled in the status bar or palette.
 - **Bursts** show as one cover with a count badge: the suggested frame (sharpest without blown highlights).
