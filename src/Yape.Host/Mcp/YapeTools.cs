@@ -309,6 +309,7 @@ public sealed class YapeTools(
             name = Path.GetFileName(result.Path),
             size = $"{result.Width}x{result.Height}",
             cropped = result.Crop is not null,
+            note = result.Note,
         }, Json);
     }
 

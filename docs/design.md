@@ -282,8 +282,9 @@ The plan, of which the rest is still to come:
   photo like the masks (without the binary step: depth is continuous), cached the same way. ~0.7 s a photo on
   DirectML (Arc iGPU) plus ~0.1 s refinement; the first run ever compiles shaders (~20 s).
   The blur: circle of confusion ∝ |inverse depth − focus depth| beyond the range — what a lens does. Focus: the
-  picked point (median depth around it), else the subject (mean depth under its mask, which also keeps the
-  subject sharp), else the nearest things in view (90th percentile). Four disc-blur layers of growing radius,
+  picked point (median depth around it), else the subject — the nearest things in its box grown by 30 % (90th
+  percentile; depth gets small subjects against the sky wrong: a real kestrel came out behind the rock it sat on,
+  and focusing on the bird blurred its perch), its mask keeping it sharp, else the nearest things in view (90th percentile). Four disc-blur layers of growing radius,
   each at a resolution where its disc is ≤ 6 px (so an export's 120 px blur costs what a preview's 25 px does),
   blended per pixel by its CoC; each layer averages only pixels at least that blurry (normalized convolution),
   so a sharp subject doesn't smear into the blur beside it. Linear light, highlights lifted ×4 before blurring
@@ -368,8 +369,15 @@ The plan, of which the rest is still to come:
   text fetched from its project at the matching version; README.txt there is the index. The build has
   `OPENCV_ENABLE_NONFREE` on (patented algorithms like SURF are inside); the stitcher uses ORB (checked in
   OpenCV 4.13's stitcher.cpp). Linux's runtime differs: its notices are still to do.
+- **Guards, from real photos:** OpenCV's stitcher silently drops frames it can't connect — the result's note says
+  which ("Used 2 of 4 photos: … didn't overlap enough"); and it can't compose a set with dropped frames (an access
+  violation in OpenCvSharp), so it starts over with the kept ones until it keeps them all. Bad matches don't fail,
+  they make a distorted canvas (three real frames → 32293×16057, mostly black, 4½ min): a 0.1 MP trial composition
+  first refuses anything > 2.2× the area the frames could cover, before the full-size one.
 - Tested on synthetic frames (a 3000 px scene cut into 3 overlapping frames): Panorama 2998×1000 in ~1.5–5 s,
-  Flat exactly 3000×1000 in 0.4 s; seams invisible. Real handheld panoramas: not yet.
+  Flat exactly 3000×1000 in 0.4 s; seams invisible. On real frames (OM-5, 17 mm, Madeira): a 3-frame scene with
+  hikers stitched cleanly in 5 s (people once, no ghost); a loose 4-frame pan used 2 frames and said so; a
+  3-frame set mixing a portrait frame was refused.
 - Later: focus stacking; linking a derived photo to its sources.
 
 ### Stacking: merging frames of one scene (`Develop/Stacking.cs`, `Develop/Astro.cs`)
@@ -377,7 +385,8 @@ Same job, dialog-driven (*Merge photos…*: one choice list) and MCP `merge_phot
 - **Alignment** (all but astro): each frame onto a reference with ORB features on CLAHE-equalized copies (so
   differently exposed brackets find the same corners), RANSAC homography (handheld is fine), warped; the result is
   cropped (edit) to the area every frame covers.
-- **HDR** — Mertens exposure fusion (OpenCV), 16-bit TIFF. It keeps the middle exposure's overall tonality and takes
+- **HDR** — Mertens exposure fusion (OpenCV), 16-bit TIFF. On four real 5–6 frame OM-5 brackets (forest, backlit
+  coast, into the sun): highlights and shadows both held, no ghosting, 9–14 s at 20 MP. It keeps the middle exposure's overall tonality and takes
   detail from the others: clipped highlights get their detail back (tested: 97 % clipped → detail), shadows aren't
   brightened (lifting them is an edit — on 16 bits). Identical to OpenCV's own run on the same files. No deghosting
   yet: things that move between brackets can ghost.

@@ -108,4 +108,20 @@ public sealed class StitchTests : IDisposable
         var marks = Sidecars.Read(Sidecars.PathFor(result.Path))!;
         Assert.Equal(result.Crop, Recipe.FromJson(marks.Recipe)!.Crop);
     }
+
+    [Fact]
+    public void A_frame_that_doesnt_fit_is_left_out_and_named()
+    {
+        var files = Frames(3);
+        using var stranger = Image.Gaussnoise(700, 500, sigma: 30, mean: 100).Gaussblur(8).Bandjoin(Image.Black(700, 500), Image.Black(700, 500))
+            .Cast(Enums.BandFormat.Uchar).Copy(interpretation: Enums.Interpretation.Srgb);
+        var odd = _dir.File("photos/ODD.jpg");
+        stranger.Jpegsave(odd);
+        files.Add(new PhotoFile(odd, "odd", Recipe.Neutral, 700, 500));
+
+        var result = Stitching.Stitch(files, "scans", _dir.File("photos/" + Stitching.DerivedFolder));
+
+        Assert.InRange(result.Width, 1350, 1650); // the three that fit
+        Assert.Equal("Used 3 of 4 photos: ODD.jpg didn't overlap enough with the rest.", result.Note);
+    }
 }

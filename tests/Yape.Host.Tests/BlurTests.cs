@@ -112,4 +112,35 @@ public sealed class BlurTests
         Assert.Null(new Recipe { Blur = 10, FocusX = 0.5 }.Clamped().FocusX); // a focus point needs both coordinates
         Assert.Null(new Recipe { BlurRange = 15 }.Clamped().BlurRange);         // the default isn't stored
     }
+
+    [Fact]
+    public void A_small_subject_depth_puts_behind_its_perch_still_gets_the_perch_in_focus()
+    {
+        // A bird (a small block) on top of a rock: the rock fills the frame below y = 110 and is near; above it is sky,
+        // far. Depth gets the bird wrong — far, like the sky. Focus goes to the nearest things around the subject: the
+        // rock stays sharp (the mask keeps the bird sharp), the sky blurs.
+        var before = Scene();
+        var p = Scene();
+        float Depth(int x, int y) => y >= 110 ? 1f : 0f;
+        float Bird(int x, int y) => x is >= 290 and < 310 && y is >= 90 and < 110 ? 1f : 0f;
+        LensBlur.Apply(p, new Recipe { Blur = 80 }.Clamped(), Depth, Bird);
+
+        double Rows(Pixels img, int y0, int y1)
+        {
+            double sum = 0;
+            var n = 0;
+            for (var y = y0; y < y1; y++)
+                for (var x = 20; x < W - 21; x++)
+                {
+                    sum += Math.Abs(img.Data[(y * W + x) * 3 + 1] - img.Data[(y * W + x + 1) * 3 + 1]);
+                    n++;
+                }
+            return sum / n;
+        }
+        Assert.Equal(Rows(before, 130, 190), Rows(p, 130, 190), 3);           // the rock
+        Assert.True(Rows(p, 10, 70) < Rows(before, 10, 70) * 0.2);           // the sky
+        for (var y = 90; y < 110; y++)                                        // the bird, pixel for pixel
+            for (var x = 290; x < 310; x++)
+                Assert.Equal(before.Data[(y * W + x) * 3], p.Data[(y * W + x) * 3]);
+    }
 }

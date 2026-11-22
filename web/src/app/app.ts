@@ -476,7 +476,7 @@ export class App {
       if (e.state === 'done') {
         const id = e.photoId
         this.notices.show(
-          `${what.done} is ready (in yape-derived, next to the photos).`,
+          `${what.done} is ready (in yape-derived, next to the photos).${e.note ? ' ' + e.note : ''}`,
           'info',
           id == null
             ? undefined

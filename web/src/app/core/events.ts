@@ -31,6 +31,7 @@ export type ServerEvent =
       mode?: string
       photoId?: number | null
       error?: string
+      note?: string | null
     }
   | { type: 'claude'; tool?: string; status: ClaudeStatus; touched?: Record<string, number> }
 

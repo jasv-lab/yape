@@ -15,7 +15,8 @@ namespace Yape.Host.Develop;
 /// </summary>
 public sealed record StitchRequest(long[] Ids, string Mode = "panorama");
 
-public sealed record StitchResult(string Path, int Width, int Height, CropRect? Crop);
+/// <summary>Note: anything the user should know about the result (frames the stitcher left out).</summary>
+public sealed record StitchResult(string Path, int Width, int Height, CropRect? Crop, string? Note = null);
 
 /// <summary>
 /// Panoramas (docs/design.md §7): OpenCV's stitcher — features, matching, bundle adjustment, warp, seams, multi-band
@@ -71,7 +72,7 @@ public sealed class Stitching(LibraryStore store, Scanner scanner, Events events
                 scanner.Enqueue(folderId);
                 var photoId = await WaitForPhoto(folderId, result.Path, ct);
                 outcome = (result, photoId, null);
-                events.Publish(new { type = "stitch", job, state = "done", photoId, path = result.Path, mode = request.Mode });
+                events.Publish(new { type = "stitch", job, state = "done", photoId, path = result.Path, mode = request.Mode, note = result.Note });
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -140,20 +141,59 @@ public sealed class Stitching(LibraryStore store, Scanner scanner, Events events
                 frames.Add(ToMat(px));
             }
 
-            using var stitcher = Stitcher.Create(mode == "scans" ? Stitcher.Mode.Scans : Stitcher.Mode.Panorama);
             using var pano = new Mat();
-            var status = stitcher.Stitch(frames, pano);
-            if (status != Stitcher.Status.OK)
-                throw new StitchException(status switch
+            // The stitcher quietly drops frames it can't connect with confidence. OpenCV can't compose such a set
+            // (one check wants the kept count, its indexing the original one — an access violation), so when it drops
+            // any, it starts over with just the ones it kept, until it keeps them all. Need at least two.
+            var kept = Enumerable.Range(0, frames.Count).ToList();
+            Stitcher stitcher;
+            while (true)
+            {
+                stitcher = Stitcher.Create(mode == "scans" ? Stitcher.Mode.Scans : Stitcher.Mode.Panorama);
+                var round = kept.Select(i => frames[i]).ToList();
+                var estimated = stitcher.EstimateTransform(round);
+                if (estimated != Stitcher.Status.OK)
                 {
-                    Stitcher.Status.ErrorNeedMoreImgs =>
-                        "These photos don't overlap enough to stitch (they need about a third in common, neighbour to neighbour).",
-                    Stitcher.Status.ErrorHomographyEstFail =>
-                        "Couldn't work out how these photos fit together. Too little overlap, or too little detail in it (sky, water)?",
-                    Stitcher.Status.ErrorCameraParamsAdjustFail =>
-                        "The photos matched, but not consistently enough to build a panorama. Try fewer, or the \"scans\" mode for flat things.",
-                    _ => $"OpenCV couldn't stitch these ({status}).",
-                });
+                    stitcher.Dispose();
+                    throw new StitchException(Explain(estimated));
+                }
+                var component = stitcher.Component.ToArray();
+                if (component.Length < 2)
+                {
+                    stitcher.Dispose();
+                    throw new StitchException(Explain(Stitcher.Status.ErrorNeedMoreImgs));
+                }
+                if (component.Length == round.Count) break;
+                kept = component.Select(i => kept[i]).ToList();
+                stitcher.Dispose();
+            }
+            using var _ = stitcher;
+            var used = kept.ToArray();
+            var left = Enumerable.Range(0, files.Count).Except(used).Select(i => Path.GetFileName(files[i].Path)).ToList();
+            var keptFrames = used.Select(i => frames[i]).ToList();
+            Stitcher.Status status;
+            var note = left.Count == 0 ? null
+                : $"Used {used.Length} of {files.Count} photos: {string.Join(", ", left)} didn't overlap enough with the rest.";
+
+            // A trial at a tenth of a megapixel before the real thing: when the matches were wrong, the "panorama" is
+            // a distorted canvas many times bigger than the photos could cover — refused in a second instead of
+            // composed for minutes (seen: three frames, 32293×16057 px, mostly black).
+            // (The frames are passed again: OpenCvSharp's overload without them composes from images it no longer
+            // holds — an access violation that takes the whole process down.)
+            stitcher.CompositingResol = 0.1;
+            using (var trial = new Mat())
+            {
+                status = stitcher.ComposePanorama(keptFrames, trial);
+                if (status != Stitcher.Status.OK) throw new StitchException(Explain(status));
+                var ratio = trial.Rows * (double)trial.Cols / (used.Length * 0.1e6);
+                if (ratio > 2.2)
+                    throw new StitchException("These photos don't fit together as a panorama: the best match OpenCV found " +
+                                              $"would warp them into a canvas {ratio:0.#}× bigger than they could cover. Are they " +
+                                              "taken from one spot, overlapping by about a third? For flat things, try \"scans\".");
+            }
+            stitcher.CompositingResol = Stitcher.ORIG_RESOL;
+            status = stitcher.ComposePanorama(keptFrames, pano);
+            if (status != Stitcher.Status.OK) throw new StitchException(Explain(status));
 
             var (w, h) = (pano.Cols, pano.Rows);
             var rgb = FromMat(pano);
@@ -174,13 +214,24 @@ public sealed class Stitching(LibraryStore store, Scanner scanner, Events events
             // The crop rides in the sidecar: the scan seeds the new photo's edit from it (MarksStore.Seed).
             if (crop is not null)
                 Sidecars.Write(Sidecars.PathFor(path), new Marks(0, 0, null, new Recipe { Crop = crop }.Clamped().ToJson()));
-            return new StitchResult(path, w, h, crop);
+            return new StitchResult(path, w, h, crop, note);
         }
         finally
         {
             foreach (var m in frames) m.Dispose();
         }
     }
+
+    static string Explain(Stitcher.Status status) => status switch
+    {
+        Stitcher.Status.ErrorNeedMoreImgs =>
+            "These photos don't overlap enough to stitch (they need about a third in common, neighbour to neighbour).",
+        Stitcher.Status.ErrorHomographyEstFail =>
+            "Couldn't work out how these photos fit together. Too little overlap, or too little detail in it (sky, water)?",
+        Stitcher.Status.ErrorCameraParamsAdjustFail =>
+            "The photos matched, but not consistently enough to build a panorama. Try fewer, or the \"scans\" mode for flat things.",
+        _ => $"OpenCV couldn't stitch these ({status}).",
+    };
 
     /// <summary>16-bit RGB → OpenCV's 8-bit BGR (the stitcher works in 8 bits).</summary>
     internal static Mat ToMat(Pixels px)

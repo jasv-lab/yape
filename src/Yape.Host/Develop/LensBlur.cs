@@ -128,13 +128,29 @@ public static class LensBlur
         }
         if (alpha is not null)
         {
-            double sum = 0, weight = 0;
-            for (var i = 0; i < d.Length; i += 7)
+            // The subject's own depth is unreliable when it's small against the sky (a bird on a rock comes out
+            // behind its rock): focus on the nearest things in and around it — its box, grown by 30 % — so the rock
+            // it stands on is sharp too. The subject mask keeps the subject itself sharp either way.
+            int x0 = w, y0 = h, x1 = -1, y1 = -1;
+            for (var y = 0; y < h; y += 2)
+                for (var x = 0; x < w; x += 2)
+                    if (alpha[y * w + x] > 0.5f)
+                    {
+                        x0 = Math.Min(x0, x); x1 = Math.Max(x1, x);
+                        y0 = Math.Min(y0, y); y1 = Math.Max(y1, y);
+                    }
+            if (x1 >= 0)
             {
-                sum += d[i] * alpha[i];
-                weight += alpha[i];
+                var gx = Math.Max((x1 - x0) * 3 / 10, Math.Max(w, h) / 50);
+                var gy = Math.Max((y1 - y0) * 3 / 10, Math.Max(w, h) / 50);
+                (x0, y0, x1, y1) = (Math.Max(0, x0 - gx), Math.Max(0, y0 - gy), Math.Min(w - 1, x1 + gx), Math.Min(h - 1, y1 + gy));
+                var step = Math.Max(1, (int)Math.Sqrt((x1 - x0) * (double)(y1 - y0) / 20000));
+                var near = new List<float>();
+                for (var y = y0; y <= y1; y += step)
+                    for (var x = x0; x <= x1; x += step) near.Add(d[y * w + x]);
+                near.Sort();
+                return near[(int)(near.Count * 0.9)];
             }
-            if (weight > d.Length / 7.0 * 0.01) return (float)(sum / weight);
         }
         // No subject: the nearest things in view (inverse depth: high = near), robust to a few outliers.
         var sample = new List<float>();

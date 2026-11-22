@@ -2,8 +2,9 @@ namespace Yape.Host.Develop;
 
 /// <summary>
 /// HDR from one photo (docs/design.md §6, *Single-photo HDR*): local tone mapping. Brightness is split, in log space,
-/// into a smooth base — the big areas of light and shade — and the detail on top of it; the base is pulled toward
-/// its average (bright skies down, dark foregrounds up) and the detail kept, slightly lifted. The base comes from a
+/// into a smooth base — the big areas of light and shade — and the detail on top of it; the base's extremes are
+/// pulled toward its average (bright skies down, dark foregrounds up, midtones left nearly alone) and the detail
+/// kept, slightly lifted. The base comes from a
 /// guided filter guided by the brightness itself, so big edges (a horizon, a window frame) stay where they are and
 /// don't halo. It can only rearrange what the photo holds: clipped highlights stay white (pulled down they'd just
 /// turn flat gray) — a 16-bit TIFF from a raw converter has much more to work with than a JPEG.
@@ -17,6 +18,8 @@ public static class ToneMap
     /// cloud's ×2.4 edge blur into the base, which drew a halo: bright rims, darker middles.
     /// </summary>
     const float Eps = 0.02f;
+    /// <summary>Where compression bites, in natural-log units from the average: ~1.7 stops.</summary>
+    const float Knee = 1.2f;
 
     /// <summary>Applies `amount` (0…1) of tone compression to the 16-bit sRGB pixels, in place.</summary>
     public static void Apply(Pixels px, double amount)
@@ -67,7 +70,7 @@ public static class ToneMap
             count++;
         }
         var mid = (float)(sum / count);
-        var squeeze = (float)(1 - 0.75 * amount);
+        var strength = (float)amount;
         // A light touch: more lifts a JPEG's ringing around edges with the detail.
         var lift = (float)(1 + 0.12 * amount);
 
@@ -79,7 +82,12 @@ public static class ToneMap
                 var i = y * w + x;
                 var baseL = Filters.Up(ma, lw, lh, sub, x, y) * L[i] + Filters.Up(mb, lw, lh, sub, x, y);
                 var detail = L[i] - baseL;
-                var target = mid + (baseL - mid) * squeeze + detail * lift;
+                // Small departures from the average (midtones) stay nearly as they are, big ones (deep shadow, bright
+                // sky) are pulled in hard: δ / (1 + |δ| / Knee), faded in by the amount. Squeezing every difference
+                // alike flattened the whole photo — a phone's already tone-mapped JPEG came out washed out.
+                var delta = baseL - mid;
+                var compressed = delta / (1 + MathF.Abs(delta) / Knee);
+                var target = mid + delta + (compressed - delta) * strength + detail * lift;
                 // Capped: deep shadows lifted 8× already show their noise.
                 var gain = Math.Clamp(MathF.Exp(target - L[i]), 0.2f, 8f);
                 var k = i * 3;
