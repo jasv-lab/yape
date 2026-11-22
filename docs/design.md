@@ -201,7 +201,9 @@ Keys and views: [ui.md §3](ui.md). What's behind them:
 ### Single-photo HDR (`Develop/ToneMap.cs`)
 The **HDR** slider (Light, 0–100) is local tone mapping: log-luminance split into a base (self-guided filter,
 windows 3 % of the long edge, edges beyond ~×1.15 kept — a looser eps (×1.4) halo'd bright clouds) and detail; the
-base pulled toward its average by up to 75 %, the detail lifted ≤ 12 % (more lifts a JPEG's ringing), the gain
+base's extremes pulled toward its average with a soft knee — δ / (1 + |δ| / 1.2), faded in by the amount, so
+midtones stay nearly as they are (a straight squeeze of every difference washed out a phone's already tone-mapped
+JPEG) — the detail lifted ≤ 12 % (more lifts a JPEG's ringing), the gain
 capped at ×0.2–×8. Areas whose *base* is near clipping keep their gain at 1: clipped highlights hold nothing to bring
 back and would only turn flat gray (judged per pixel, JPEG noise around the threshold speckled every bright edge).
 It can't recover clipped JPEG highlights — 16-bit TIFFs from a raw converter have much more to give. Looks natural at
