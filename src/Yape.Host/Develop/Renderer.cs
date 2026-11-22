@@ -170,6 +170,15 @@ public static class Renderer
         return size > 0 && px.LongEdge > size ? Scale(px, size) : px;
     }
 
+    /// <summary>A photo's size as shown (its orientation applied), from the header only.</summary>
+    public static (int W, int H) UprightSize(string path)
+    {
+        using var header = Image.NewFromFile(path, access: Enums.Access.Sequential);
+        var (w, h) = (header.Width, header.Height);
+        if (header.Contains("orientation") && header.Get("orientation") is int o && o >= 5) (w, h) = (h, w);
+        return (w, h);
+    }
+
     public static Pixels Scale(Pixels px, int size)
     {
         using var img = px.ToImage();

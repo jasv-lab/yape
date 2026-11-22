@@ -198,6 +198,15 @@ Keys and views: [ui.md §3](ui.md). What's behind them:
   recipe as ordinary values.
 - **100 % zoom** of an edited photo renders it once at full size (cached, like a TIFF's full view).
 
+### Single-photo HDR (`Develop/ToneMap.cs`)
+The **HDR** slider (Light, 0–100) is local tone mapping: log-luminance split into a base (self-guided filter,
+windows 3 % of the long edge, edges beyond ~×1.15 kept — a looser eps (×1.4) halo'd bright clouds) and detail; the
+base pulled toward its average by up to 75 %, the detail lifted ≤ 12 % (more lifts a JPEG's ringing), the gain
+capped at ×0.2–×8. Areas whose *base* is near clipping keep their gain at 1: clipped highlights hold nothing to bring
+back and would only turn flat gray (judged per pixel, JPEG noise around the threshold speckled every bright edge).
+It can't recover clipped JPEG highlights — 16-bit TIFFs from a raw converter have much more to give. Looks natural at
+20–50. ~70 ms on a 1024 px preview. Tests: the light/shade gap closes (> 50 % of the stops), texture kept, no halo.
+
 ### Local adjustments
 **Built (v1): linear and radial masks.** `Mask` in `Develop/Recipe.cs` (kind, geometry, feather, invert, the ten
 Light and Color sliders); `Recipe.Masks` (≤ 16, null when none). Recipe equality is by canonical JSON now
@@ -361,8 +370,37 @@ The plan, of which the rest is still to come:
   OpenCV 4.13's stitcher.cpp). Linux's runtime differs: its notices are still to do.
 - Tested on synthetic frames (a 3000 px scene cut into 3 overlapping frames): Panorama 2998×1000 in ~1.5–5 s,
   Flat exactly 3000×1000 in 0.4 s; seams invisible. Real handheld panoramas: not yet.
-- Later, same mechanism: exposure fusion (Mertens) for bracketed JPEGs, focus stacking; linking a derived photo
-  to its sources.
+- Later: focus stacking; linking a derived photo to its sources.
+
+### Stacking: merging frames of one scene (`Develop/Stacking.cs`, `Develop/Astro.cs`)
+Same job, dialog-driven (*Merge photos…*: one choice list) and MCP `merge_photos`; results are derived photos too.
+- **Alignment** (all but astro): each frame onto a reference with ORB features on CLAHE-equalized copies (so
+  differently exposed brackets find the same corners), RANSAC homography (handheld is fine), warped; the result is
+  cropped (edit) to the area every frame covers.
+- **HDR** — Mertens exposure fusion (OpenCV), 16-bit TIFF. It keeps the middle exposure's overall tonality and takes
+  detail from the others: clipped highlights get their detail back (tested: 97 % clipped → detail), shadows aren't
+  brightened (lifting them is an edit — on 16 bits). Identical to OpenCV's own run on the same files. No deghosting
+  yet: things that move between brackets can ghost.
+- **Long exposure** — the mean of the aligned frames (pure-black warp borders don't count), 16-bit TIFF: silky water,
+  light trails, noise ÷√N (tested: 8 frames, < 0.6×).
+- **Remove moving things** — per pixel, the frame whose brightness is the median (whole pixels, so colors stay real);
+  3+ frames.
+- **Upscale 2×** (`superres`) — drizzle: features found near full size (4096 px copies, thousands of matches → sub-pixel
+  homographies), every pixel of every frame splatted onto the 2× grid with bilinear weights, averaged; a Lanczos 2× of
+  the reference as a weak prior for gaps; light sharpening at the output scale. Frames loaded one at a time; ≤ 120 MP
+  out; 4+ frames. Against ground truth (8 half-size frames at sub-pixel offsets): RMSE 27.1 vs 32.9 for a Lanczos 2×
+  of one frame — about 18 % closer, visibly thinner, cleaner fine lines, no splat grid. JPEGs being demosaiced and
+  compressed, expect ~1.3–1.5× real detail, not 2×.
+- **Night sky** (`astro`, `astro-ground`) — tripod frames. Stars: local maxima ≥ 8 robust σ (MAD) over the background
+  (photo minus a σ 12 blur), centroided, the brightest 300, in the sky only. Alignment per frame: the shift most bright-
+  star pairings vote for, then nearest-star pairs and a RANSAC similarity (rotation + shift), refined at 3 px. Merge:
+  sigma-clipped mean (κ 2.5; Welford mean/spread pass, then the clipped pass; frames loaded and warped per pass, so
+  memory doesn't grow with N) — satellites, planes, hot pixels in single frames go. With ground: the sky mask (AI, of
+  the middle frame) splits sky (aligned on stars) from ground (stacked as is, it doesn't move on a tripod). Tested on
+  a synthetic turning star field: noise 1470 → 441 (9 frames), star peaks kept (29215 → 28498: points, not trails),
+  a satellite gone; the ground 1499 → 496 off the true ground. "Sky only" on frames with ground fails with a pointer
+  to "sky + ground" (the ground's detail looks like stars that don't move). JPEGs: real astro wants raw files and
+  dark frames; the noise drop is real anyway.
 
 ## 8. Export
 
@@ -475,5 +513,5 @@ logos, no claim of accuracy.
 5. MCP: read + cull tools and contact sheets; then develop/export tools.
 6. Profiles & film sims, presets, Auto.
 7. Local adjustments: gradients and radial ✓, AI subject/background/sky ✓, edge refinement ✓, background blur ✓; brush, range masks.
-8. Stitching ✓ (panorama, flat).
+8. Stitching ✓ (panorama, flat); stacking ✓ (HDR, long exposure, remove moving things, upscale 2×, night sky).
 9. Tags/collections, then CLIP search.

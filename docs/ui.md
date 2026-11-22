@@ -161,6 +161,11 @@ out Lightroom's `\` for before/after.
   it on. **Invert** turns it inside out (darken everything but a subject). Rows show what a mask does
   ("Exposure −0.6"); the trash removes one. **Esc** puts the mask down (handles go away) before anything else.
   Each drag, slider or toggle is one undo step.
+- **Merge photos…** (palette, with 2+ frames of one scene selected): a choice list — **HDR** (brackets), **Long
+  exposure** (silky water, less noise; 10+ frames), **Remove moving things** (3+), **Upscale 2×** (a handheld burst,
+  4+, 8+ better), **Night sky…** (asks whether there's ground; with ground it makes the sky mask first, asking for the
+  model once). Runs in the background like stitching; the notice opens the new photo.
+- **HDR slider** (Light): HDR from this one photo — bright areas down, dark areas up, detail kept.
 - **Stitch a panorama…** (palette, with 2+ photos selected): asks *Panorama* (turned in place) or *Flat* (scans,
   a drone), then works in the background ("Stitching N photos…" in the status bar); a notice with **Open** shows
   the result — a new photo in `yape-derived` next to the frames, already cropped to straight edges (a crop edit).

@@ -9,9 +9,10 @@ import {
   untracked,
   viewChild,
 } from '@angular/core'
-import { filter, switchMap } from 'rxjs'
+import { filter, map, of, switchMap } from 'rxjs'
 import { Dialog } from '@angular/cdk/dialog'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
+import { AiModels } from './core/ai-models'
 import { Claude } from './core/claude'
 import { Events } from './core/events'
 import { Undo } from './core/undo'
@@ -50,6 +51,8 @@ const MERGES: Record<string, { running: string; done: string }> = {
   average: { running: 'Averaging', done: 'The long exposure' },
   median: { running: 'Cleaning up', done: 'The cleaned-up photo' },
   superres: { running: 'Upscaling from', done: 'The 2× photo' },
+  astro: { running: 'Stacking', done: 'The stacked night sky' },
+  'astro-ground': { running: 'Stacking', done: 'The stacked night sky' },
 }
 
 const STATE_KEY = 'yape'
@@ -179,6 +182,7 @@ export class App {
   private readonly survey = viewChild(Survey)
   private readonly marks = inject(Marks)
   private readonly confirm = inject(Confirm)
+  private readonly aiModels = inject(AiModels)
   private readonly notices = inject(Notices)
   private readonly http = inject(HttpClient)
   private readonly undo = inject(Undo)
@@ -342,17 +346,48 @@ export class App {
           { id: 'average', label: 'Long exposure' },
           { id: 'median', label: 'Remove moving things' },
           { id: 'superres', label: 'Upscale 2×' },
+          { id: 'astro', label: 'Night sky…' },
           { id: 'cancel', label: 'Cancel' },
         ],
       })
       .pipe(
         filter(
-          (a): a is 'hdr' | 'average' | 'median' | 'superres' =>
-            a === 'hdr' || a === 'average' || a === 'median' || a === 'superres',
+          (a): a is 'hdr' | 'average' | 'median' | 'superres' | 'astro' =>
+            a === 'hdr' || a === 'average' || a === 'median' || a === 'superres' || a === 'astro',
         ),
+        switchMap((mode) => (mode === 'astro' ? this.nightSkyMode(ids) : of(mode))),
+        filter((mode): mode is string => !!mode),
         switchMap((mode) => this.http.post('/api/stitch', { ids, mode })),
       )
       .subscribe({ error: (e) => this.notices.show(errorText(e), 'error') })
+  }
+
+  /**
+   * Night sky: the stars turn between frames, a tripod's ground doesn't — so is there ground? With ground, the sky
+   * mask (AI, made for the middle frame; the model is asked for once) tells them apart. Emits the mode, or null.
+   */
+  private nightSkyMode(ids: number[]) {
+    return this.confirm
+      .ask({
+        title: 'Is there ground in the frames?',
+        message:
+          'Tripod frames of the night sky are stacked on their stars (they turn a little between frames) and the ' +
+          'noise drops with every frame; satellites and planes in single frames go. Ground (hills, trees, a ' +
+          'building) stays still on a tripod, so it is stacked as it is — the sky mask tells the two apart.',
+        actions: [
+          { id: 'astro-ground', label: 'Yes, sky and ground' },
+          { id: 'astro', label: 'No, only sky' },
+          { id: 'cancel', label: 'Cancel' },
+        ],
+      })
+      .pipe(
+        switchMap((a) => {
+          if (a === 'astro') return of('astro')
+          if (a !== 'astro-ground') return of(null)
+          const middle = ids[Math.floor(ids.length / 2)]
+          return this.aiModels.prepare(middle, 'sky').pipe(map((ok) => (ok ? 'astro-ground' : null)))
+        }),
+      )
   }
 
   /** Asks how the photos were taken (that picks the stitcher's model), then queues the stitch. */

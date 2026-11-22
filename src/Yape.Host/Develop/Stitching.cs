@@ -58,9 +58,12 @@ public sealed class Stitching(LibraryStore store, Scanner scanner, Events events
                 if (files.Count < 2) throw new StitchException("Pick at least two overlapping photos.");
                 var folder = Path.Combine(Path.GetDirectoryName(files[0].Path)!, DerivedFolder);
                 var sw = System.Diagnostics.Stopwatch.StartNew();
-                var result = await Task.Run(() => Stacking.Methods.Contains(request.Mode)
-                    ? Stacking.Merge(files, request.Mode, folder)
-                    : Stitch(files, request.Mode, folder, ai), ct);
+                var result = await Task.Run(() => request.Mode switch
+                {
+                    Astro.Sky or Astro.SkyAndGround => Astro.Stack(files, request.Mode, folder, SkyMaskOf(files[files.Count / 2])),
+                    _ when Stacking.Methods.Contains(request.Mode) => Stacking.Merge(files, request.Mode, folder),
+                    _ => Stitch(files, request.Mode, folder, ai),
+                }, ct);
                 log.LogInformation("{Mode}: {Count} photos into {Path} ({W}×{H}) in {Ms} ms", request.Mode, files.Count, result.Path, result.Width,
                     result.Height, sw.ElapsedMilliseconds);
                 // The new file is in the library folder's tree: a scan adds it, crop and all (from its sidecar).
@@ -83,6 +86,14 @@ public sealed class Stitching(LibraryStore store, Scanner scanner, Events events
             }
             if (_done.TryRemove(job, out var tcs)) tcs.TrySetResult(outcome);
         }
+    }
+
+    /// <summary>The sky mask of a frame (the AI one), sampled over its upright pixels; null without the sky model.</summary>
+    Func<int, int, float>? SkyMaskOf(PhotoFile file)
+    {
+        if (ai?.Get(file.Path, file.Fingerprint, Mask.Sky) is not { } map) return null;
+        var (w, h) = Renderer.UprightSize(file.Path);
+        return (x, y) => map.Sample((x + 0.5) / w, (y + 0.5) / h);
     }
 
     async Task<long?> WaitForPhoto(long folderId, string path, CancellationToken ct)
@@ -286,8 +297,8 @@ public static class StitchEndpoints
         app.MapPost("/api/stitch", (StitchRequest req, Stitching stitching) =>
         {
             if (req.Ids is not { Length: >= 2 }) return Results.BadRequest(new { error = "Pick at least two overlapping photos." });
-            if (req.Mode is not ("panorama" or "scans") && !Stacking.Methods.Contains(req.Mode))
-                return Results.BadRequest(new { error = "mode is panorama, scans, hdr, average or median." });
+            if (req.Mode is not ("panorama" or "scans" or Astro.Sky or Astro.SkyAndGround) && !Stacking.Methods.Contains(req.Mode))
+                return Results.BadRequest(new { error = "mode is panorama, scans, hdr, average, median, superres, astro or astro-ground." });
             var (job, _) = stitching.Enqueue(req);
             return Results.Accepted(value: new { job });
         });

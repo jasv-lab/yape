@@ -17,9 +17,15 @@ export interface ConfirmData {
   template: `
     <h2 class="text-[15px] font-medium">{{ data.title }}</h2>
     <p class="mt-2 text-[13px] leading-relaxed text-muted">{{ data.message }}</p>
-    <div class="mt-5 flex flex-row-reverse gap-2">
+    <!-- A few actions sit in a row, the main one right; a longer choice list stacks, the first on top. -->
+    <div class="mt-5 flex gap-2" [class.flex-row-reverse]="!list" [class.flex-col]="list">
       @for (a of data.actions; track a.id; let first = $first) {
-        <button class="btn h-[30px] px-3" [class.btn-primary]="first" (click)="ref.close(a.id)">
+        <button
+          class="btn h-[30px] px-3"
+          [class.btn-primary]="first"
+          [class.justify-center]="list"
+          (click)="ref.close(a.id)"
+        >
           {{ a.label }}
         </button>
       }
@@ -29,6 +35,9 @@ export interface ConfirmData {
 export class ConfirmDialog {
   protected readonly ref = inject<DialogRef<string>>(DialogRef)
   protected readonly data = inject<ConfirmData>(DIALOG_DATA)
+  /** More than three actions, or long ones: a stacked list fits where a row wouldn't. */
+  protected readonly list =
+    this.data.actions.length > 3 || this.data.actions.reduce((n, a) => n + a.label.length, 0) > 40
 }
 
 @Injectable({ providedIn: 'root' })
