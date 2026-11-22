@@ -44,6 +44,13 @@ import { Notices, NoticesHost } from './ui/notices'
 type Overlay =
   { mode: 'photo'; startId: number } | { mode: 'survey'; ids: number[]; start: number | null; title: string }
 
+/** How a running / finished merge is named (stitches are the default). */
+const MERGES: Record<string, { running: string; done: string }> = {
+  hdr: { running: 'Merging to HDR', done: 'The HDR photo' },
+  average: { running: 'Averaging', done: 'The long exposure' },
+  median: { running: 'Cleaning up', done: 'The cleaned-up photo' },
+}
+
 const STATE_KEY = 'yape'
 
 @Component({
@@ -180,8 +187,8 @@ export class App {
   private readonly claude = inject(Claude)
   /** An export in progress, for the status bar. */
   protected readonly exporting = signal<{ done: number; total: number } | null>(null)
-  /** Photos in the stitch running now, for the status bar. */
-  protected readonly stitching = signal<number | null>(null)
+  /** The stitch or merge running now, for the status bar. */
+  protected readonly stitching = signal<{ label: string; count: number } | null>(null)
 
   protected readonly noFilters = NO_FILTERS
   /** What's in front: the grid, one photo, or several side by side (docs/ui.md §2). */
@@ -318,6 +325,30 @@ export class App {
     this.dialog.open(ExportDialog, { data: { ids }, autoFocus: 'first-tabbable', restoreFocus: true })
   }
 
+  /** Frames of one scene, merged into a new photo (Develop/Stacking.cs): which merge is the question. */
+  private merge(ids: number[]) {
+    this.confirm
+      .ask({
+        title: `Merge ${ids.length} photos?`,
+        message:
+          "Frames of one scene, handheld is fine: they're lined up first. HDR: bracketed exposures into one with " +
+          'detail in the highlights and shadows. Long exposure: the average of a burst, silky water and less noise ' +
+          '(10+ frames). Remove moving things: whatever passed through a still scene goes (3+ frames). The result is ' +
+          'a new photo in yape-derived; the photos themselves are left alone.',
+        actions: [
+          { id: 'hdr', label: 'HDR' },
+          { id: 'average', label: 'Long exposure' },
+          { id: 'median', label: 'Remove moving things' },
+          { id: 'cancel', label: 'Cancel' },
+        ],
+      })
+      .pipe(
+        filter((a): a is 'hdr' | 'average' | 'median' => a === 'hdr' || a === 'average' || a === 'median'),
+        switchMap((mode) => this.http.post('/api/stitch', { ids, mode })),
+      )
+      .subscribe({ error: (e) => this.notices.show(errorText(e), 'error') })
+  }
+
   /** Asks how the photos were taken (that picks the stitcher's model), then queues the stitch. */
   private stitch(ids: number[]) {
     this.confirm
@@ -398,12 +429,13 @@ export class App {
     // Stitching: the status bar while it runs, then the panorama to open (or why it couldn't be made).
     this.events.events$.pipe(takeUntilDestroyed()).subscribe((e) => {
       if (e.type !== 'stitch') return
-      this.stitching.set(e.state === 'running' ? (e.count ?? 2) : null)
-      if (e.state === 'failed') this.notices.show(e.error ?? 'Stitching failed.', 'error')
+      const what = MERGES[e.mode ?? ''] ?? { running: 'Stitching', done: 'The panorama' }
+      this.stitching.set(e.state === 'running' ? { label: what.running, count: e.count ?? 2 } : null)
+      if (e.state === 'failed') this.notices.show(e.error ?? "That didn't work.", 'error')
       if (e.state === 'done') {
         const id = e.photoId
         this.notices.show(
-          'The panorama is ready (in yape-derived, next to the photos).',
+          `${what.done} is ready (in yape-derived, next to the photos).`,
           'info',
           id == null
             ? undefined
@@ -528,6 +560,14 @@ export class App {
         icon: 'collection',
         when: () => (this.marks.target()?.ids().length ?? 0) >= 2,
         run: () => this.stitch(this.marks.target()!.ids()),
+      },
+      {
+        id: 'develop.merge',
+        label: 'Merge photos: HDR, long exposure, remove moving things…',
+        group: 'Develop',
+        icon: 'collection',
+        when: () => (this.marks.target()?.ids().length ?? 0) >= 2,
+        run: () => this.merge(this.marks.target()!.ids()),
       },
       {
         id: 'develop.exportAgain',

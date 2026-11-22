@@ -28,6 +28,7 @@ export type ServerEvent =
       job: number
       state: 'running' | 'done' | 'failed'
       count?: number
+      mode?: string
       photoId?: number | null
       error?: string
     }

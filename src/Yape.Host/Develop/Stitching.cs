@@ -9,7 +9,10 @@ using Yape.Host.Library;
 
 namespace Yape.Host.Develop;
 
-/// <summary>"panorama": a camera turned in place (spherical warp); "scans": flat things shot from above, or a drone.</summary>
+/// <summary>
+/// "panorama": a camera turned in place (spherical warp); "scans": flat things shot from above, or a drone; or one of
+/// the stacking merges (Develop/Stacking.cs): "hdr", "average", "median".
+/// </summary>
 public sealed record StitchRequest(long[] Ids, string Mode = "panorama");
 
 public sealed record StitchResult(string Path, int Width, int Height, CropRect? Crop);
@@ -48,22 +51,24 @@ public sealed class Stitching(LibraryStore store, Scanner scanner, Events events
             var ids = request.Ids.Distinct().ToArray();
             var photos = store.Photos(null).Where(p => ids.Contains(p.Id)).ToList();
             var files = ids.Select(store.File).OfType<PhotoFile>().ToList();
-            events.Publish(new { type = "stitch", job, state = "running", count = files.Count });
+            events.Publish(new { type = "stitch", job, state = "running", count = files.Count, mode = request.Mode });
             (StitchResult?, long?, string?) outcome;
             try
             {
                 if (files.Count < 2) throw new StitchException("Pick at least two overlapping photos.");
                 var folder = Path.Combine(Path.GetDirectoryName(files[0].Path)!, DerivedFolder);
                 var sw = System.Diagnostics.Stopwatch.StartNew();
-                var result = await Task.Run(() => Stitch(files, request.Mode, folder, ai), ct);
-                log.LogInformation("Stitched {Count} photos into {Path} ({W}×{H}) in {Ms} ms", files.Count, result.Path, result.Width,
+                var result = await Task.Run(() => Stacking.Methods.Contains(request.Mode)
+                    ? Stacking.Merge(files, request.Mode, folder)
+                    : Stitch(files, request.Mode, folder, ai), ct);
+                log.LogInformation("{Mode}: {Count} photos into {Path} ({W}×{H}) in {Ms} ms", request.Mode, files.Count, result.Path, result.Width,
                     result.Height, sw.ElapsedMilliseconds);
                 // The new file is in the library folder's tree: a scan adds it, crop and all (from its sidecar).
                 var folderId = photos.First().FolderId;
                 scanner.Enqueue(folderId);
                 var photoId = await WaitForPhoto(folderId, result.Path, ct);
                 outcome = (result, photoId, null);
-                events.Publish(new { type = "stitch", job, state = "done", photoId, path = result.Path });
+                events.Publish(new { type = "stitch", job, state = "done", photoId, path = result.Path, mode = request.Mode });
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -71,7 +76,7 @@ public sealed class Stitching(LibraryStore store, Scanner scanner, Events events
             }
             catch (Exception e)
             {
-                var message = e is StitchException ? e.Message : $"Stitching failed: {e.Message}";
+                var message = e is StitchException or Stacking.StackException ? e.Message : $"Merging failed: {e.Message}";
                 log.LogWarning(e, "Stitch job {Job} failed", job);
                 outcome = (null, null, message);
                 events.Publish(new { type = "stitch", job, state = "failed", error = message });
@@ -167,7 +172,7 @@ public sealed class Stitching(LibraryStore store, Scanner scanner, Events events
     }
 
     /// <summary>16-bit RGB → OpenCV's 8-bit BGR (the stitcher works in 8 bits).</summary>
-    static Mat ToMat(Pixels px)
+    internal static Mat ToMat(Pixels px)
     {
         var bytes = new byte[px.Width * px.Height * 3];
         Parallel.For(0, px.Height, y =>
@@ -185,7 +190,7 @@ public sealed class Stitching(LibraryStore store, Scanner scanner, Events events
         return mat;
     }
 
-    static byte[] FromMat(Mat bgr)
+    internal static byte[] FromMat(Mat bgr)
     {
         // Marshal.Copy needs the rows back to back; the stitcher's result normally is, a view wouldn't be.
         using var cont = bgr.IsContinuous() ? null : bgr.Clone();
@@ -266,7 +271,7 @@ public sealed class Stitching(LibraryStore store, Scanner scanner, Events events
         return new CropRect((double)bx * s / w, (double)by * s / h, Math.Min(1, (double)bw * s / w), Math.Min(1, (double)bh * s / h));
     }
 
-    static string FreeName(string folder, string stem, string ext)
+    internal static string FreeName(string folder, string stem, string ext)
     {
         var path = Path.Combine(folder, stem + ext);
         for (var n = 2; File.Exists(path) || File.Exists(path + ".part"); n++) path = Path.Combine(folder, $"{stem} {n}{ext}");
@@ -281,7 +286,8 @@ public static class StitchEndpoints
         app.MapPost("/api/stitch", (StitchRequest req, Stitching stitching) =>
         {
             if (req.Ids is not { Length: >= 2 }) return Results.BadRequest(new { error = "Pick at least two overlapping photos." });
-            if (req.Mode is not ("panorama" or "scans")) return Results.BadRequest(new { error = "mode is panorama or scans." });
+            if (req.Mode is not ("panorama" or "scans") && !Stacking.Methods.Contains(req.Mode))
+                return Results.BadRequest(new { error = "mode is panorama, scans, hdr, average or median." });
             var (job, _) = stitching.Enqueue(req);
             return Results.Accepted(value: new { job });
         });

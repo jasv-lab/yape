@@ -312,6 +312,34 @@ public sealed class YapeTools(
         }, Json);
     }
 
+    [McpServerTool(Name = "merge_photos", Destructive = false)]
+    [Description("Merges frames of one scene (handheld is fine: they're aligned first) into a NEW photo in yape-derived next to " +
+                 "them; the photos themselves are left alone. method: \"hdr\" = bracketed exposures fused (Mertens) into one " +
+                 "with detail in highlights and shadows, 16-bit TIFF; \"average\" = a long exposure: silky water, light " +
+                 "trails, much less noise (10+ frames for water), 16-bit TIFF; \"median\" = removes what moved through a " +
+                 "still scene, people, cars (3+ frames). Returns the new photo's id: look at it with get_photo. Not undone by " +
+                 "the user's undo of your changes; they can delete it in yape.")]
+    public async Task<string> MergePhotos(
+        [Description("Photo ids, 2 or more (3+ for median), frames of one scene")] long[] ids,
+        [Description("\"hdr\", \"average\" or \"median\"")] string method,
+        CancellationToken ct = default)
+    {
+        log.Touch("merge_photos");
+        if (!Stacking.Methods.Contains(method)) throw new McpException("method is \"hdr\", \"average\" or \"median\".");
+        if (ids is not { Length: >= 2 }) throw new McpException("Give at least two photos of one scene.");
+        foreach (var id in ids) View(id);
+        var (_, done) = stitching.Enqueue(new StitchRequest(ids, method));
+        var (result, photoId, error) = await done.WaitAsync(ct);
+        if (error is not null || result is null) throw new McpException(error ?? "Merging failed.");
+        return JsonSerializer.Serialize(new
+        {
+            id = photoId,
+            name = Path.GetFileName(result.Path),
+            size = $"{result.Width}x{result.Height}",
+            cropped = result.Crop is not null,
+        }, Json);
+    }
+
     [McpServerTool(Name = "auto_adjust", Destructive = false)]
     [Description("yape's Auto on each photo: a gentle exposure, white balance and black/white point correction, merged into its edit " +
                  "(the look, crop and other settings stay). The user sees it live and can undo it.")]
