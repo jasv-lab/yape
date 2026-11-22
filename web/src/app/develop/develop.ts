@@ -39,7 +39,6 @@ export type MaskSliderKey = Extract<
   | 'shadows'
   | 'whites'
   | 'blacks'
-  | 'hdr'
   | 'temp'
   | 'tint'
   | 'vibrance'
@@ -173,6 +172,7 @@ export type SliderKey =
   | 'vignette'
   | 'grain'
   | 'blur'
+  | 'hdr'
 
 export interface SliderDef {
   key: SliderKey
