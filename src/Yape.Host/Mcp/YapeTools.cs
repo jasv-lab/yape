@@ -317,15 +317,17 @@ public sealed class YapeTools(
                  "them; the photos themselves are left alone. method: \"hdr\" = bracketed exposures fused (Mertens) into one " +
                  "with detail in highlights and shadows, 16-bit TIFF; \"average\" = a long exposure: silky water, light " +
                  "trails, much less noise (10+ frames for water), 16-bit TIFF; \"median\" = removes what moved through a " +
-                 "still scene, people, cars (3+ frames). Returns the new photo's id: look at it with get_photo. Not undone by " +
+                 "still scene, people, cars (3+ frames); \"superres\" = twice the resolution from a handheld burst (4+ frames, " +
+                 "8+ better; about 20 % closer to the truth than upscaling one frame, and less noise), 16-bit TIFF. " +
+                 "Returns the new photo's id: look at it with get_photo. Not undone by " +
                  "the user's undo of your changes; they can delete it in yape.")]
     public async Task<string> MergePhotos(
         [Description("Photo ids, 2 or more (3+ for median), frames of one scene")] long[] ids,
-        [Description("\"hdr\", \"average\" or \"median\"")] string method,
+        [Description("\"hdr\", \"average\", \"median\" or \"superres\"")] string method,
         CancellationToken ct = default)
     {
         log.Touch("merge_photos");
-        if (!Stacking.Methods.Contains(method)) throw new McpException("method is \"hdr\", \"average\" or \"median\".");
+        if (!Stacking.Methods.Contains(method)) throw new McpException("method is \"hdr\", \"average\", \"median\" or \"superres\".");
         if (ids is not { Length: >= 2 }) throw new McpException("Give at least two photos of one scene.");
         foreach (var id in ids) View(id);
         var (_, done) = stitching.Enqueue(new StitchRequest(ids, method));

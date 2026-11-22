@@ -11,16 +11,22 @@ namespace Yape.Host.Develop;
 /// (features and a homography, so a handheld burst works), then merged —
 ///   hdr      exposure fusion (Mertens): each pixel from the frames where it's best exposed, no tone-mapping look;
 ///   average  the mean: a long exposure (silky water, light trails) and much less noise;
-///   median   the median: whatever moved through (people, cars) goes, what stayed stays.
+///   median   the median: whatever moved through (people, cars) goes, what stayed stays;
+///   superres twice the resolution from a handheld burst: every frame's pixels placed on a 2× grid where they
+///            belong (drizzle), averaged — detail between pixels comes from the other frames, not invented.
 /// Like a panorama, the result is a new photo in `yape-derived` with a crop edit to the area every frame covers.
 /// </summary>
 public static class Stacking
 {
-    public const string Hdr = "hdr", Average = "average", Median = "median";
-    public static readonly string[] Methods = [Hdr, Average, Median];
+    public const string Hdr = "hdr", Average = "average", Median = "median", SuperRes = "superres";
+    public static readonly string[] Methods = [Hdr, Average, Median, SuperRes];
 
     /// <summary>Feature detection happens on copies this big: plenty for a homography, quick.</summary>
     const int AlignSize = 1600;
+    /// <summary>Upscaling needs sub-pixel alignment: features found nearly at full size, thousands of them.</summary>
+    const int FineAlignSize = 4096;
+    /// <summary>The biggest upscaled photo (pixels): beyond, the 2× grid's sums need gigabytes.</summary>
+    const long MaxSuperRes = 120_000_000;
     const int MinInliers = 25;
 
     public sealed class StackException(string message) : Exception(message);
@@ -31,6 +37,7 @@ public static class Stacking
         if (files.Count < 2) throw new StackException("Pick at least two photos of the same scene.");
         if (method == Median && files.Count < 3) throw new StackException("Removing moving things needs at least three photos.");
 
+        if (method == SuperRes) return UpscaleFromBurst(files, folder);
         var frames = files.Select(f => Renderer.Load(f.Path, 0)).ToList();
         var (w, h) = (frames[0].Width, frames[0].Height);
         if (frames.Any(f => f.Width != w || f.Height != h))
@@ -104,6 +111,132 @@ public static class Stacking
         }
     }
 
+    /// <summary>
+    /// Twice the resolution from a handheld burst (drizzle): each frame is aligned to the middle one with features
+    /// found near full size (thousands of matches average their errors to a fraction of a pixel), then every one of
+    /// its pixels is splatted onto the 2× grid — bilinear weights at the exact spot its homography puts it. A sharp
+    /// 2× of the reference fills in where frames left gaps; a light sharpening at the end takes off the softness
+    /// the splatting adds. Frames are loaded one at a time.
+    /// </summary>
+    static StitchResult UpscaleFromBurst(IReadOnlyList<PhotoFile> files, string folder)
+    {
+        if (files.Count < 4) throw new StackException("Upscaling needs at least four frames of a handheld burst (8 or more is better).");
+        var reference = files.Count / 2;
+        var refPx = Renderer.Load(files[reference].Path, 0);
+        var (w, h) = (refPx.Width, refPx.Height);
+        var (W, H) = (w * 2, h * 2);
+        if ((long)W * H > MaxSuperRes)
+            throw new StackException($"That would be a {W}×{H} photo; the most is {MaxSuperRes / 1_000_000} MP. Crop the frames first, or stack them.");
+
+        var sum = new float[(long)W * H * 3];
+        var weight = new float[(long)W * H];
+        using var coverage = new Mat(h, w, MatType.CV_8UC1, Scalar.All(255));
+        using var refGray = AlignGray(refPx, out var refScale, FineAlignSize);
+        for (var i = 0; i < files.Count; i++)
+        {
+            var px = i == reference ? refPx : Renderer.Load(files[i].Path, 0);
+            if (px.Width != w || px.Height != h)
+                throw new StackException("These photos aren't the same size, so they're not frames of one burst.");
+            double[] hm;
+            if (i == reference) hm = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+            else
+            {
+                using var gray = AlignGray(px, out var scale, FineAlignSize);
+                using var hmat = Homography(gray, refGray, scale, refScale)
+                    ?? throw new StackException($"{Path.GetFileName(files[i].Path)} couldn't be lined up with the others. " +
+                                                "Is it the same scene, with enough detail in common?");
+                hm = new double[9];
+                for (var k = 0; k < 9; k++) hm[k] = hmat.At<double>(k / 3, k % 3);
+                using var ones = new Mat(h, w, MatType.CV_8UC1, Scalar.All(255));
+                using var covered = new Mat();
+                Cv2.WarpPerspective(ones, covered, hmat, new OpenCvSharp.Size(w, h), InterpolationFlags.Nearest, BorderTypes.Constant, Scalar.All(0));
+                Cv2.Min(coverage, covered, coverage);
+            }
+            Splat(px, hm, sum, weight, W, H);
+        }
+
+        // Where frames left gaps (and as a gentle prior everywhere), a smooth 2× of the reference.
+        using var refImg = refPx.ToImage();
+        using var up = refImg.Resize(2, kernel: Enums.Kernel.Lanczos3);
+        var prior = Pixels.From(up);
+        var result = new ushort[(long)W * H * 3];
+        const float priorWeight = 0.15f;
+        Parallel.For(0, H, y =>
+        {
+            for (var x = 0; x < W; x++)
+            {
+                var o = (long)y * W + x;
+                var px2 = Math.Min(x, prior.Width - 1) + Math.Min(y, prior.Height - 1) * prior.Width;
+                var wt = weight[o] + priorWeight;
+                for (var c = 0; c < 3; c++)
+                    result[o * 3 + c] = (ushort)Math.Clamp((sum[o * 3 + c] + prior.Data[px2 * 3 + c] * priorWeight) / wt + 0.5f, 0, 65535);
+            }
+        });
+        // Splatting softens a little: sharpening at the output's own scale takes it back.
+        Detail.Apply(result, W, H, 0, 0.35);
+
+        var crop = CoverageCrop(coverage, w, h);
+        var stem = $"{Path.GetFileNameWithoutExtension(files[0].Path)}-{Path.GetFileNameWithoutExtension(files[^1].Path)} 2x";
+        Directory.CreateDirectory(folder);
+        var path = Stitching.FreeName(folder, stem, ".tif");
+        using (var img = Image.NewFromMemory(result, W, H, 3, Enums.BandFormat.Ushort))
+        using (var typed = img.Copy(interpretation: Enums.Interpretation.Rgb16))
+        using (var tagged = Exporter.WithMetadata(typed, files[reference].Path, gps: true))
+        {
+            var part = path + ".part";
+            tagged.Tiffsave(part, compression: Enums.ForeignTiffCompression.Deflate, predictor: Enums.ForeignTiffPredictor.Horizontal);
+            File.Move(part, path);
+        }
+        if (crop is not null)
+            Sidecars.Write(Sidecars.PathFor(path), new Marks(0, 0, null, new Recipe { Crop = crop }.Clamped().ToJson()));
+        return new StitchResult(path, W, H, crop);
+    }
+
+    /// <summary>
+    /// Adds every pixel of `px` to the 2× grid where homography `hm` (frame px → reference px) puts it, with bilinear
+    /// weights. Row bands far apart run in parallel (a band's pixels only land near its own rows, give or take a
+    /// handheld tilt), in two passes so neighbouring bands never write at once.
+    /// </summary>
+    static void Splat(Pixels px, double[] hm, float[] sum, float[] weight, int W, int H)
+    {
+        var (w, h) = (px.Width, px.Height);
+        const int band = 256;
+        var bands = (h + band - 1) / band;
+        for (var pass = 0; pass < 2; pass++)
+            Parallel.For(0, (bands + 1 - pass) / 2, b =>
+            {
+                var y0 = (b * 2 + pass) * band;
+                for (var y = y0; y < Math.Min(h, y0 + band); y++)
+                    for (var x = 0; x < w; x++)
+                    {
+                        double fx = x + 0.5, fy = y + 0.5;
+                        var d = hm[6] * fx + hm[7] * fy + hm[8];
+                        // On the 2× grid, in pixel-index space (centers at i + 0.5).
+                        var u = (hm[0] * fx + hm[1] * fy + hm[2]) / d * 2 - 0.5;
+                        var v = (hm[3] * fx + hm[4] * fy + hm[5]) / d * 2 - 0.5;
+                        var i0 = (int)Math.Floor(u);
+                        var j0 = (int)Math.Floor(v);
+                        if (i0 < -1 || j0 < -1 || i0 >= W || j0 >= H) continue;
+                        var tx = (float)(u - i0);
+                        var ty = (float)(v - j0);
+                        var k = (y * w + x) * 3;
+                        float r = px.Data[k], g = px.Data[k + 1], bl = px.Data[k + 2];
+                        for (var dj = 0; dj < 2; dj++)
+                            for (var di = 0; di < 2; di++)
+                            {
+                                int ii = i0 + di, jj = j0 + dj;
+                                if (ii < 0 || jj < 0 || ii >= W || jj >= H) continue;
+                                var wt = (di == 0 ? 1 - tx : tx) * (dj == 0 ? 1 - ty : ty);
+                                var o = (long)jj * W + ii;
+                                sum[o * 3] += r * wt;
+                                sum[o * 3 + 1] += g * wt;
+                                sum[o * 3 + 2] += bl * wt;
+                                weight[o] += wt;
+                            }
+                    }
+            });
+    }
+
     static double MeanLevel(Pixels px)
     {
         long sum = 0;
@@ -147,9 +280,9 @@ public static class Stacking
     /// A small, contrast-equalized gray copy for feature matching: equalizing (CLAHE) lets frames of different
     /// exposure — HDR brackets — find the same corners.
     /// </summary>
-    static Mat AlignGray(Pixels px, out double scale)
+    static Mat AlignGray(Pixels px, out double scale, int size = AlignSize)
     {
-        scale = Math.Min(1, AlignSize / (double)Math.Max(px.Width, px.Height));
+        scale = Math.Min(1, size / (double)Math.Max(px.Width, px.Height));
         using var full = Stitching.ToMat(px);
         using var small = new Mat();
         Cv2.Resize(full, small, new OpenCvSharp.Size(), scale, scale, InterpolationFlags.Area);

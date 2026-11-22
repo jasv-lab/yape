@@ -49,6 +49,7 @@ const MERGES: Record<string, { running: string; done: string }> = {
   hdr: { running: 'Merging to HDR', done: 'The HDR photo' },
   average: { running: 'Averaging', done: 'The long exposure' },
   median: { running: 'Cleaning up', done: 'The cleaned-up photo' },
+  superres: { running: 'Upscaling from', done: 'The 2× photo' },
 }
 
 const STATE_KEY = 'yape'
@@ -334,16 +335,21 @@ export class App {
           "Frames of one scene, handheld is fine: they're lined up first. HDR: bracketed exposures into one with " +
           'detail in the highlights and shadows. Long exposure: the average of a burst, silky water and less noise ' +
           '(10+ frames). Remove moving things: whatever passed through a still scene goes (3+ frames). The result is ' +
-          'a new photo in yape-derived; the photos themselves are left alone.',
+          'a new photo in yape-derived; the photos themselves are left alone. Upscale 2×: a handheld burst (4+ ' +
+          'frames, 8+ better) gives a photo twice as big with real detail from all of them.',
         actions: [
           { id: 'hdr', label: 'HDR' },
           { id: 'average', label: 'Long exposure' },
           { id: 'median', label: 'Remove moving things' },
+          { id: 'superres', label: 'Upscale 2×' },
           { id: 'cancel', label: 'Cancel' },
         ],
       })
       .pipe(
-        filter((a): a is 'hdr' | 'average' | 'median' => a === 'hdr' || a === 'average' || a === 'median'),
+        filter(
+          (a): a is 'hdr' | 'average' | 'median' | 'superres' =>
+            a === 'hdr' || a === 'average' || a === 'median' || a === 'superres',
+        ),
         switchMap((mode) => this.http.post('/api/stitch', { ids, mode })),
       )
       .subscribe({ error: (e) => this.notices.show(errorText(e), 'error') })
@@ -563,7 +569,7 @@ export class App {
       },
       {
         id: 'develop.merge',
-        label: 'Merge photos: HDR, long exposure, remove moving things…',
+        label: 'Merge photos: HDR, long exposure, remove moving things, upscale…',
         group: 'Develop',
         icon: 'collection',
         when: () => (this.marks.target()?.ids().length ?? 0) >= 2,
