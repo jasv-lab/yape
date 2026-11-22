@@ -61,6 +61,16 @@
   </PropertyGroup>
   <ItemGroup Condition="'$(YapeDirectML)' == 'true' AND '$(Microsoft_AI_DirectML_Bin_Dir_Windows_x64)' != ''">
     <Content Include="$(Microsoft_AI_DirectML_Bin_Dir_Windows_x64)\DirectML.dll" Link="DirectML.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- Its license asks that Microsoft's notices stay with it. -->
+    <Content Include="$(Microsoft_AI_DirectML_Bin_Dir_Windows_x64)\..\..\LICENSE.txt" Link="licenses\DirectML-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="$(Microsoft_AI_DirectML_Bin_Dir_Windows_x64)\..\..\ThirdPartyNotices.txt" Link="licenses\DirectML-ThirdPartyNotices.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <!-- ONNX Runtime's license and notices, from whichever of its packages this build uses. -->
+  <ItemGroup>
+    <Content Include="$(NuGetPackageRoot)microsoft.ml.onnxruntime.directml\1.24.4\LICENSE" Condition="'$(YapeDirectML)' == 'true'" Link="licenses\OnnxRuntime-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="$(NuGetPackageRoot)microsoft.ml.onnxruntime.directml\1.24.4\ThirdPartyNotices.txt" Condition="'$(YapeDirectML)' == 'true'" Link="licenses\OnnxRuntime-ThirdPartyNotices.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="$(NuGetPackageRoot)microsoft.ml.onnxruntime\1.24.4\LICENSE" Condition="'$(YapeDirectML)' != 'true'" Link="licenses\OnnxRuntime-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="$(NuGetPackageRoot)microsoft.ml.onnxruntime\1.24.4\ThirdPartyNotices.txt" Condition="'$(YapeDirectML)' != 'true'" Link="licenses\OnnxRuntime-ThirdPartyNotices.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

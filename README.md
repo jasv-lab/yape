@@ -80,4 +80,7 @@ works, a pill in yape's top bar counts its changes; ↶ undoes the latest.
 yape doesn't send anything anywhere. It reads the folders you add, writes XMP sidecars next to your photos and
 exports where you tell it to, and checks GitHub releases for updates. AI masks download their model from
 Hugging Face once, when you say yes; the photos never leave your machine. Its MCP server (off until you switch
-it on) listens on this machine only, for an AI client you connect yourself. No telemetry.
+it on) listens on this machine only, for an AI client you connect yourself. No telemetry: yape switches off ONNX
+Runtime's Windows telemetry (on by default in its builds). On Windows, AI masks run through DirectML, Microsoft's
+GPU library, whose license says it may send usage data to Microsoft; yape has no switch for that — set
+`YAPE_AI_CPU=1` to keep AI masks off DirectML altogether. Licenses of bundled components are in `licenses/`.

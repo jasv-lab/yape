@@ -67,6 +67,16 @@ public sealed class AiMasks(ILogger<AiMasks> log, string? cacheDir = null)
         return (t.ToArray(), t.Dimensions.ToArray());
     }
 
+    /// <summary>
+    /// The Windows builds of ONNX Runtime send trace events to Microsoft by default (its Privacy.md); yape promises
+    /// no telemetry, so they're switched off before the first session.
+    /// </summary>
+    static readonly Lazy<bool> TelemetryOff = new(() =>
+    {
+        OrtEnv.Instance().DisableTelemetryEvents();
+        return true;
+    });
+
     static string CpuOnlyMarker(ModelInfo m) => ModelStore.PathOf(m) + ".cpu-only";
 
     /// <summary>
@@ -77,8 +87,9 @@ public sealed class AiMasks(ILogger<AiMasks> log, string? cacheDir = null)
     /// model on the GPU (for testing other hardware).
     /// </summary>
     (InferenceSession Session, string Provider) Session(ModelInfo model) =>
-        _sessions.GetOrAdd(model.Id, _ => new Lazy<(InferenceSession, string)>(() =>
+        _sessions.GetOrAdd(model.Id, id => new Lazy<(InferenceSession, string)>(() =>
         {
+            _ = TelemetryOff.Value;
             var path = ModelStore.PathOf(model);
             var tryGpu = (model.Gpu || Environment.GetEnvironmentVariable("YAPE_AI_GPU") == "1")
                          && Environment.GetEnvironmentVariable("YAPE_AI_CPU") != "1"
