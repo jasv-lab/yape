@@ -241,7 +241,17 @@ libvips' own straightening). A mask is made once per photo, when it's added (`PO
 simply has no effect. The UI's tint for AI masks comes from `/img/mask` (the browser can't run the model).
 MCP: `subject` / `sky` masks in `edit_photos` / `render_preview`; masks are made before saving; a missing model
 is an error telling Claude to ask the user (yape never downloads hundreds of MB on Claude's say-so).
-Not yet: edge refinement (guided filter against the photo — the 320² sky map is soft at full size).
+**Edge refinement** (`AiMasks.Refine`): the model's mask is scaled up to the upright photo at 2048 px (aspect-correct)
+and run through the **color guided filter** (He, Sun, Tang 2010) with the photo as the guide — the mask becomes,
+window by window, a linear function of R, G and B, so its edge lands on the photo's edge, also where trees and sky
+are equally bright but differently colored (a luminance-only guide left a haze there). Radius ≈ 2× the upscale
+factor; eps 1e-3 leaves flat areas alone; three passes, each on the last one's result (one pass only pulls each
+side toward that side's mean, which the soft upscaled edge still drags). For a big upscale (the 320 px sky model,
+6×) the mask is first made nearly binary at 0.5 and the filter gives softness back where the photo has it
+("guided feathering"); not for the subject model (2×), whose soft edges (hair) are real. The coefficients are
+found at ¼ (subject: ½) resolution and scaled up — the fast guided filter (He, Sun 2015): ~0.2 s for sky, ~0.5 s
+for subject in a Release build, instead of ~1–2 s. The refined map (2048 px, ~1 % halo next to edges) is what's
+cached (`-r3` in the name) and sampled at render time.
 
 The plan, of which the rest is still to come:
 - **In the recipe**, like everything else: a list of `{ mask, adjustments }`, where adjustments is the same
@@ -427,6 +437,6 @@ logos, no claim of accuracy.
 4. Develop: recipe model, renderer + LUT compile, basic sliders, histogram, export.
 5. MCP: read + cull tools and contact sheets; then develop/export tools.
 6. Profiles & film sims, presets, Auto.
-7. Local adjustments: gradients and radial ✓, AI subject/background/sky ✓; brush, range masks, edge refinement; background blur.
+7. Local adjustments: gradients and radial ✓, AI subject/background/sky ✓, edge refinement ✓; background blur; brush, range masks.
 8. Stitching.
 9. Tags/collections, then CLIP search.

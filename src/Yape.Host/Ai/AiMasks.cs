@@ -127,7 +127,8 @@ public sealed class AiMasks(ILogger<AiMasks> log, string? cacheDir = null)
     readonly ConcurrentDictionary<string, SemaphoreSlim> _gates = new();
     const int KeepInMemory = 12;
 
-    string FileOf(string fingerprint, ModelInfo m) => Path.Combine(_dir, $"{fingerprint}-{m.Id}.png");
+    // "-r3": refined against the photo in color (Refine); masks made before that are made again.
+    string FileOf(string fingerprint, ModelInfo m) => Path.Combine(_dir, $"{fingerprint}-{m.Id}-r3.png");
 
     /// <summary>Whether the mask exists already (no model needed then).</summary>
     public bool Has(string fingerprint, string kind) =>
@@ -163,7 +164,13 @@ public sealed class AiMasks(ILogger<AiMasks> log, string? cacheDir = null)
             {
                 if (!ModelStore.IsReady(model)) return null;
                 var sw = System.Diagnostics.Stopwatch.StartNew();
-                map = Compute(path, model);
+                var coarse = Compute(path, model);
+                var refine = System.Diagnostics.Stopwatch.StartNew();
+                var guide = Renderer.Load(path, RefinedSize);
+                var tLoad = refine.ElapsedMilliseconds;
+                map = Refine(coarse, guide, model.Input);
+                log.LogInformation("Refined {Kind} mask to {W}x{H}: decode {Load} ms, filter {Ms} ms", kind, map.Width, map.Height,
+                    tLoad, refine.ElapsedMilliseconds - tLoad);
                 log.LogInformation("{Kind} mask of {Path} in {Ms} ms", kind, Path.GetFileName(path), sw.ElapsedMilliseconds);
                 using var png = Image.NewFromMemory(map.Data, map.Width, map.Height, 1, Enums.BandFormat.Uchar);
                 png.Pngsave(file + ".tmp.png", compression: 6);
@@ -184,6 +191,212 @@ public sealed class AiMasks(ILogger<AiMasks> log, string? cacheDir = null)
     /// Runs the model on the upright photo squeezed to its square input, ImageNet-normalized (both models'
     /// upstream preprocessing), and turns the output into 0–255.
     /// </summary>
+    /// <summary>Long edge the masks are kept at: refined against the photo there, sampled up for bigger renders.</summary>
+    public const int RefinedSize = 2048;
+    const int Passes = 3;
+
+    /// <summary>
+    /// Snaps a model's coarse mask to the photo's own edges (docs/design.md §6): the mask is scaled up to the guide
+    /// (the upright photo, at most 2048 px — aspect-correct, unlike the model's squeezed square) and run through the
+    /// color guided filter (He, Sun, Tang 2010): in each window the mask becomes a linear function of the photo's
+    /// R, G and B, so a soft 320 px sky edge follows the actual horizon — also where trees and sky are equally
+    /// bright but differently colored. The radius covers the blur of the upscaling; eps keeps flat areas (no edge
+    /// to follow) as they were. A few passes, each on the last one's result: one pass pulls each side of an edge
+    /// toward the mask's mean on that side, which the soft upscaled edge still drags.
+    ///
+    /// "Fast" variant (He, Sun 2015): the linear coefficients are found at a quarter of the resolution — they
+    /// vary slowly — then scaled up and applied to the full-size photo, which is where the edges come from.
+    /// 16× fewer pixels for the ~30 box filters.
+    /// </summary>
+    public static AiMaskMap Refine(AiMaskMap coarse, Pixels guide, int modelInput, float eps = 1e-3f)
+    {
+        var (w, h) = (guide.Width, guide.Height);
+        var n = w * h;
+        var scale = Math.Max(w, h) / (double)modelInput;
+        var r = Math.Clamp((int)Math.Ceiling(scale * 2), 2, 24);
+        // Scaled up a lot (the 320 px sky model), the mask's soft edge also spills into flat areas next to it, and
+        // a guided filter keeps what's in a flat area. So it's made nearly binary first — the edge where the model
+        // put it, at 0.5 — and the filter gives softness back only where the photo has it ("guided feathering",
+        // He et al.). Not for a fine model (subject, 2×): that would cut its real soft edges, like hair.
+        var harden = scale > 3;
+        // The guide in encoded (perceptual) 0…1, one plane per channel; the mask scaled up to it.
+        var I = new float[3][];
+        for (var c = 0; c < 3; c++) I[c] = new float[n];
+        var p = new float[n];
+        Parallel.For(0, h, y =>
+        {
+            for (var x = 0; x < w; x++)
+            {
+                var i = y * w + x;
+                for (var c = 0; c < 3; c++) I[c][i] = guide.Data[i * 3 + c] / 65535f;
+                var v = coarse.Sample((x + 0.5) / w, (y + 0.5) / h);
+                p[i] = harden ? (float)Smooth((v - 0.35) / 0.3) : v;
+            }
+        });
+
+        // The coefficients' resolution: a quarter, unless that would leave the window under ~2 px.
+        var sub = Math.Max(1, Math.Min(4, r / 2));
+        var (lw, lh) = ((w + sub - 1) / sub, (h + sub - 1) / sub);
+        var ln = lw * lh;
+        var lr = Math.Max(1, r / sub);
+        var Il = new float[3][];
+        for (var c = 0; c < 3; c++) Il[c] = Down(I[c], w, h, sub);
+
+        // What doesn't depend on the mask: the guide's window means and its 3×3 covariance (inverted, with eps).
+        var mean = new float[3][];
+        for (var c = 0; c < 3; c++) mean[c] = Box(Il[c], lw, lh, lr);
+        float[] Product(int c1, int c2)
+        {
+            var prod = new float[ln];
+            for (var i = 0; i < ln; i++) prod[i] = Il[c1][i] * Il[c2][i];
+            return Box(prod, lw, lh, lr);
+        }
+        var rr = Product(0, 0); var rg = Product(0, 1); var rb = Product(0, 2);
+        var gg = Product(1, 1); var gb = Product(1, 2); var bb = Product(2, 2);
+        var inv = new float[6][];
+        for (var k = 0; k < 6; k++) inv[k] = new float[ln];
+        for (var i = 0; i < ln; i++)
+        {
+            double mr = mean[0][i], mg = mean[1][i], mb = mean[2][i];
+            double a11 = rr[i] - mr * mr + eps, a12 = rg[i] - mr * mg, a13 = rb[i] - mr * mb;
+            double a22 = gg[i] - mg * mg + eps, a23 = gb[i] - mg * mb, a33 = bb[i] - mb * mb + eps;
+            double c11 = a22 * a33 - a23 * a23, c12 = a13 * a23 - a12 * a33, c13 = a12 * a23 - a13 * a22;
+            double c22 = a11 * a33 - a13 * a13, c23 = a12 * a13 - a11 * a23, c33 = a11 * a22 - a12 * a12;
+            var det = a11 * c11 + a12 * c12 + a13 * c13;
+            if (Math.Abs(det) < 1e-12) det = 1e-12;
+            inv[0][i] = (float)(c11 / det); inv[1][i] = (float)(c12 / det); inv[2][i] = (float)(c13 / det);
+            inv[3][i] = (float)(c22 / det); inv[4][i] = (float)(c23 / det); inv[5][i] = (float)(c33 / det);
+        }
+
+        var Ip = new float[ln];
+        var a = new float[3][];
+        for (var c = 0; c < 3; c++) a[c] = new float[ln];
+        var b = new float[ln];
+        for (var pass = 0; pass < Passes; pass++)
+        {
+            var pl = Down(p, w, h, sub);
+            var meanP = Box(pl, lw, lh, lr);
+            var cov = new float[3][];
+            for (var c = 0; c < 3; c++)
+            {
+                for (var i = 0; i < ln; i++) Ip[i] = Il[c][i] * pl[i];
+                cov[c] = Box(Ip, lw, lh, lr);
+            }
+            for (var i = 0; i < ln; i++)
+            {
+                var cr = cov[0][i] - mean[0][i] * meanP[i];
+                var cg = cov[1][i] - mean[1][i] * meanP[i];
+                var cb = cov[2][i] - mean[2][i] * meanP[i];
+                var ar = inv[0][i] * cr + inv[1][i] * cg + inv[2][i] * cb;
+                var ag = inv[1][i] * cr + inv[3][i] * cg + inv[4][i] * cb;
+                var ab = inv[2][i] * cr + inv[4][i] * cg + inv[5][i] * cb;
+                a[0][i] = ar; a[1][i] = ag; a[2][i] = ab;
+                b[i] = meanP[i] - ar * mean[0][i] - ag * mean[1][i] - ab * mean[2][i];
+            }
+            var ma0 = Box(a[0], lw, lh, lr);
+            var ma1 = Box(a[1], lw, lh, lr);
+            var ma2 = Box(a[2], lw, lh, lr);
+            var mb = Box(b, lw, lh, lr);
+            // Coefficients scaled up (bilinear), applied to the full-size guide.
+            Parallel.For(0, h, y =>
+            {
+                var fy = Math.Clamp((y + 0.5f) / sub - 0.5f, 0, lh - 1);
+                var y0 = (int)fy;
+                var y1 = Math.Min(y0 + 1, lh - 1);
+                var ty = fy - y0;
+                for (var x = 0; x < w; x++)
+                {
+                    var fx = Math.Clamp((x + 0.5f) / sub - 0.5f, 0, lw - 1);
+                    var x0 = (int)fx;
+                    var x1 = Math.Min(x0 + 1, lw - 1);
+                    var tx = fx - x0;
+                    int k00 = y0 * lw + x0, k01 = y0 * lw + x1, k10 = y1 * lw + x0, k11 = y1 * lw + x1;
+                    float L(float[] m) => (m[k00] * (1 - tx) + m[k01] * tx) * (1 - ty) + (m[k10] * (1 - tx) + m[k11] * tx) * ty;
+                    var i = y * w + x;
+                    p[i] = Math.Clamp(L(ma0) * I[0][i] + L(ma1) * I[1][i] + L(ma2) * I[2][i] + L(mb), 0, 1);
+                }
+            });
+        }
+        var data = new byte[n];
+        for (var i = 0; i < n; i++) data[i] = (byte)(p[i] * 255 + 0.5f);
+        return new AiMaskMap(data, w, h);
+    }
+
+    /// <summary>Averages sub×sub blocks (the last ones may be partial).</summary>
+    static float[] Down(float[] src, int w, int h, int sub)
+    {
+        if (sub == 1) return (float[])src.Clone();
+        var (lw, lh) = ((w + sub - 1) / sub, (h + sub - 1) / sub);
+        var dst = new float[lw * lh];
+        Parallel.For(0, lh, ly =>
+        {
+            for (var lx = 0; lx < lw; lx++)
+            {
+                float sum = 0;
+                var count = 0;
+                for (var y = ly * sub; y < Math.Min(h, ly * sub + sub); y++)
+                    for (var x = lx * sub; x < Math.Min(w, lx * sub + sub); x++)
+                    {
+                        sum += src[y * w + x];
+                        count++;
+                    }
+                dst[ly * lw + lx] = sum / count;
+            }
+        });
+        return dst;
+    }
+
+    static double Smooth(double t)
+    {
+        t = Math.Clamp(t, 0, 1);
+        return t * t * (3 - 2 * t);
+    }
+
+    /// <summary>Mean over a (2r+1)² window, clipped at the borders: running sums along rows, then columns.</summary>
+    static float[] Box(float[] src, int w, int h, int r)
+    {
+        var tmp = new float[src.Length];
+        var dst = new float[src.Length];
+        Parallel.For(0, h, y =>
+        {
+            var row = y * w;
+            double sum = 0;
+            for (var x = 0; x <= Math.Min(r, w - 1); x++) sum += src[row + x];
+            for (var x = 0; x < w; x++)
+            {
+                var lo = x - r;
+                var hi = x + r;
+                tmp[row + x] = (float)(sum / (Math.Min(hi, w - 1) - Math.Max(lo, 0) + 1));
+                if (hi + 1 < w) sum += src[row + hi + 1];
+                if (lo >= 0) sum -= src[row + lo];
+            }
+        });
+        // Columns: running sums per column, swept down the image a row at a time (cache-friendly), the columns
+        // split into strips across threads.
+        const int strip = 256;
+        Parallel.For(0, (w + strip - 1) / strip, block =>
+        {
+            var x0 = block * strip;
+            var x1 = Math.Min(w, x0 + strip);
+            var sums = new double[x1 - x0];
+            for (var y = 0; y <= Math.Min(r, h - 1); y++)
+                for (var x = x0; x < x1; x++) sums[x - x0] += tmp[y * w + x];
+            for (var y = 0; y < h; y++)
+            {
+                var lo = y - r;
+                var hi = y + r;
+                var count = (float)(Math.Min(hi, h - 1) - Math.Max(lo, 0) + 1);
+                var row = y * w;
+                for (var x = x0; x < x1; x++) dst[row + x] = (float)(sums[x - x0] / count);
+                if (hi + 1 < h)
+                    for (var x = x0; x < x1; x++) sums[x - x0] += tmp[(hi + 1) * w + x];
+                if (lo >= 0)
+                    for (var x = x0; x < x1; x++) sums[x - x0] -= tmp[lo * w + x];
+            }
+        });
+        return dst;
+    }
+
     AiMaskMap Compute(string path, ModelInfo model)
     {
         var s = model.Input;

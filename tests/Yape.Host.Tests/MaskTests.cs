@@ -167,4 +167,42 @@ public sealed class MaskTests
         // AI masks keep no geometry.
         Assert.Equal(new Mask { Kind = Mask.Sky, Invert = true }, new Mask { Kind = "SKY", Cx = 0.3, Rx = 0.4, Invert = true }.Clamped());
     }
+
+    [Fact]
+    public void Refining_snaps_a_soft_ai_mask_to_the_photos_edge()
+    {
+        // The photo: bright left of x = 100, dark right of it. The model saw it at a tenth of the size, so its
+        // mask's edge is two of its pixels wide (u 0.45 → 0.55): 20 px at full size.
+        var px = new ushort[200 * 100 * 3];
+        for (var i = 0; i < 200 * 100; i++)
+            for (var c = 0; c < 3; c++)
+                px[i * 3 + c] = (ushort)(i % 200 < 100 ? 50000 : 6000);
+        var coarse = new AiMaskMap(Enumerable.Range(0, 20 * 10).Select(i =>
+        {
+            var u = (i % 20 + 0.5) / 20;
+            return (byte)Math.Clamp((int)((0.55 - u) / 0.1 * 255), 0, 255);
+        }).ToArray(), 20, 10);
+        Assert.InRange(coarse.Sample(0.47, 0.5), 0.6, 0.9);  // soft before
+        Assert.InRange(coarse.Sample(0.53, 0.5), 0.1, 0.4);
+
+        var refined = AiMasks.Refine(coarse, new Pixels(px, 200, 100), modelInput: 20);
+
+        Assert.Equal((200, 100), (refined.Width, refined.Height));
+        float At(int x) => refined.Data[50 * 200 + x] / 255f;
+        Assert.True(At(94) > 0.9 && At(106) < 0.1, $"{At(94)} {At(106)}");   // sharp after, on the photo's edge
+        Assert.True(At(5) > 0.95 && At(195) < 0.05, $"{At(5)} {At(195)}");   // flat areas stay
+
+        // Trees against sky: as bright as each other, different colors. Luminance alone can't see this edge.
+        var colors = new ushort[200 * 100 * 3];
+        for (var i = 0; i < 200 * 100; i++)
+        {
+            var left = i % 200 < 100;
+            colors[i * 3] = (ushort)(left ? 20000 : 42000);
+            colors[i * 3 + 1] = (ushort)(left ? 36000 : 30000);
+            colors[i * 3 + 2] = (ushort)(left ? 60000 : 12000);
+        }
+        var trees = AiMasks.Refine(coarse, new Pixels(colors, 200, 100), modelInput: 20);
+        float T(int x) => trees.Data[50 * 200 + x] / 255f;
+        Assert.True(T(94) > 0.9 && T(106) < 0.1, $"{T(94)} {T(106)}");
+    }
 }
