@@ -23,6 +23,14 @@ export type ServerEvent =
       ready?: boolean
       error?: string
     }
+  | {
+      type: 'stitch'
+      job: number
+      state: 'running' | 'done' | 'failed'
+      count?: number
+      photoId?: number | null
+      error?: string
+    }
   | { type: 'claude'; tool?: string; status: ClaudeStatus; touched?: Record<string, number> }
 
 /**

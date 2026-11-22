@@ -161,6 +161,10 @@ out Lightroom's `\` for before/after.
   it on. **Invert** turns it inside out (darken everything but a subject). Rows show what a mask does
   ("Exposure −0.6"); the trash removes one. **Esc** puts the mask down (handles go away) before anything else.
   Each drag, slider or toggle is one undo step.
+- **Stitch a panorama…** (palette, with 2+ photos selected): asks *Panorama* (turned in place) or *Flat* (scans,
+  a drone), then works in the background ("Stitching N photos…" in the status bar); a notice with **Open** shows
+  the result — a new photo in `yape-derived` next to the frames, already cropped to straight edges (a crop edit).
+  If the photos don't fit together, the notice says why.
 - **Background blur** (Effects): a shallow depth of field from a depth model. The first time on a photo it finds
   the depth (the model is downloaded once, after asking); then **Focus range** (how much depth stays sharp) and
   **Focus**: automatic (on the subject — its mask, if the subject model is there, keeps it sharp) or **Pick**, then

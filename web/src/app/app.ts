@@ -155,7 +155,7 @@ const STATE_KEY = 'yape'
       </main>
     </div>
 
-    <y-status-bar [selected]="selectedCount()" [exporting]="exporting()" />
+    <y-status-bar [selected]="selectedCount()" [exporting]="exporting()" [stitching]="stitching()" />
     <y-notices />
   `,
 })
@@ -180,6 +180,8 @@ export class App {
   private readonly claude = inject(Claude)
   /** An export in progress, for the status bar. */
   protected readonly exporting = signal<{ done: number; total: number } | null>(null)
+  /** Photos in the stitch running now, for the status bar. */
+  protected readonly stitching = signal<number | null>(null)
 
   protected readonly noFilters = NO_FILTERS
   /** What's in front: the grid, one photo, or several side by side (docs/ui.md §2). */
@@ -316,6 +318,28 @@ export class App {
     this.dialog.open(ExportDialog, { data: { ids }, autoFocus: 'first-tabbable', restoreFocus: true })
   }
 
+  /** Asks how the photos were taken (that picks the stitcher's model), then queues the stitch. */
+  private stitch(ids: number[]) {
+    this.confirm
+      .ask({
+        title: `Stitch ${ids.length} photos?`,
+        message:
+          'They should overlap by about a third, neighbour to neighbour. The panorama becomes a new photo in ' +
+          'yape-derived next to them, cropped to its straight edges (the crop is an edit, so it can be undone); ' +
+          'the photos themselves are left alone. Taking a while for big ones is normal.',
+        actions: [
+          { id: 'panorama', label: 'Panorama (turned in place)' },
+          { id: 'scans', label: 'Flat (scans, drone)' },
+          { id: 'cancel', label: 'Cancel' },
+        ],
+      })
+      .pipe(
+        filter((a): a is 'panorama' | 'scans' => a === 'panorama' || a === 'scans'),
+        switchMap((mode) => this.http.post('/api/stitch', { ids, mode })),
+      )
+      .subscribe({ error: (e) => this.notices.show(errorText(e), 'error') })
+  }
+
   private deleteRejected() {
     const rejected = this.library.visible().filter((p) => p.flag < 0)
     if (!rejected.length) return
@@ -369,6 +393,29 @@ export class App {
           e.failed.length ? 'error' : 'info',
           { label: 'Show in folder', run: () => this.http.post('/api/export/reveal', {}).subscribe() },
         )
+    })
+
+    // Stitching: the status bar while it runs, then the panorama to open (or why it couldn't be made).
+    this.events.events$.pipe(takeUntilDestroyed()).subscribe((e) => {
+      if (e.type !== 'stitch') return
+      this.stitching.set(e.state === 'running' ? (e.count ?? 2) : null)
+      if (e.state === 'failed') this.notices.show(e.error ?? 'Stitching failed.', 'error')
+      if (e.state === 'done') {
+        const id = e.photoId
+        this.notices.show(
+          'The panorama is ready (in yape-derived, next to the photos).',
+          'info',
+          id == null
+            ? undefined
+            : {
+                label: 'Open',
+                run: () => {
+                  const p = this.library.photos().find((x) => x.id === id)
+                  if (p) this.openSingle(p)
+                },
+              },
+        )
+      }
     })
 
     // The culling keys act on whatever is in front.
@@ -473,6 +520,14 @@ export class App {
         shortcut: 'Ctrl+Shift+E',
         when: () => (this.marks.target()?.ids().length ?? 0) > 0,
         run: () => this.exportDialog(this.marks.target()!.ids()),
+      },
+      {
+        id: 'develop.stitch',
+        label: 'Stitch a panorama from the selected photos…',
+        group: 'Develop',
+        icon: 'collection',
+        when: () => (this.marks.target()?.ids().length ?? 0) >= 2,
+        run: () => this.stitch(this.marks.target()!.ids()),
       },
       {
         id: 'develop.exportAgain',

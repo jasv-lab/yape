@@ -31,7 +31,8 @@ public sealed class YapeTools(
     RecipeService recipes,
     Exporter exporter,
     ClaudeLog log,
-    Ai.AiMasks aiMasks)
+    Ai.AiMasks aiMasks,
+    Stitching stitching)
 {
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -282,6 +283,33 @@ public sealed class YapeTools(
         var before = recipes.Set(items);
         log.Record($"Edited {items.Count} photo{(items.Count == 1 ? "" : "s")}: {Summary(changes)}", items.Count, beforeRecipes: before);
         return JsonSerializer.Serialize(new { updated = items.Count, recipes = items.Select(i => new { i.Id, recipe = JsonNode.Parse(i.Recipe.ToJson()) }) }, Json);
+    }
+
+    [McpServerTool(Name = "stitch_panorama", Destructive = false)]
+    [Description("Stitches overlapping photos into a panorama: a NEW photo in a yape-derived folder next to them (the photos " +
+                 "themselves are left alone), cropped to its straight edges by an edit, with the first photo's color edit " +
+                 "applied to every frame. Neighbouring photos should overlap by about a third. Takes seconds to minutes. Returns " +
+                 "the new photo's id: look at it with get_photo. It isn't undone by the user's undo of your changes; they can " +
+                 "delete it in yape. Ask before stitching many photos.")]
+    public async Task<string> StitchPanorama(
+        [Description("Photo ids, 2 or more, in any order")] long[] ids,
+        [Description("\"panorama\" (a camera turned in place, the default) or \"scans\" (flat things from above, a drone)")] string mode = "panorama",
+        CancellationToken ct = default)
+    {
+        log.Touch("stitch_panorama");
+        if (ids is not { Length: >= 2 }) throw new McpException("Give at least two overlapping photos.");
+        if (mode is not ("panorama" or "scans")) throw new McpException("mode is \"panorama\" or \"scans\".");
+        foreach (var id in ids) View(id);
+        var (_, done) = stitching.Enqueue(new StitchRequest(ids, mode));
+        var (result, photoId, error) = await done.WaitAsync(ct);
+        if (error is not null || result is null) throw new McpException(error ?? "Stitching failed.");
+        return JsonSerializer.Serialize(new
+        {
+            id = photoId,
+            name = Path.GetFileName(result.Path),
+            size = $"{result.Width}x{result.Height}",
+            cropped = result.Crop is not null,
+        }, Json);
     }
 
     [McpServerTool(Name = "auto_adjust", Destructive = false)]

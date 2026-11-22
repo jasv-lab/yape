@@ -104,7 +104,7 @@ public sealed class Exporter(LibraryStore store, Events events, ILogger<Exporter
     /// exif-* fields (dropping tags with no field), so every field is copied; then orientation is reset —
     /// the pixels are upright now — and the GPS IFD dropped unless wanted.
     /// </summary>
-    static Image WithMetadata(Image pixels, string source, bool gps)
+    internal static Image WithMetadata(Image pixels, string source, bool gps)
     {
         using var src = Image.NewFromFile(source, access: Enums.Access.Sequential);
         if (!src.Contains("exif-data")) return pixels.Copy();

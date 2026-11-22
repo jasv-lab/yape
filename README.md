@@ -12,8 +12,8 @@ undo and XMP sidecars, bursts and hints, photo view and survey; an Edit panel wi
 white balance, color, clarity, sharpening, vignette, grain), 12 built-in looks plus your own .cube LUTs, Auto,
 histogram, crop / rotate / straighten, smooth zoom, full screen, copy/paste edits, export to JPEG or 16-bit TIFF;
 gradient, radial and AI (subject, background, sky) masks for local adjustments, background blur from a depth
-model; an MCP server so Claude can cull (contact sheets of bursts), mark, edit and export, with its changes
-undoable. Next: stitching, collections. Design: [docs/design.md](docs/design.md) ·
+model; panorama stitching (OpenCV); an MCP server so Claude can cull (contact sheets of bursts), mark, edit,
+stitch and export, with its changes undoable. Next: collections. Design: [docs/design.md](docs/design.md) ·
 UI: [docs/ui.md](docs/ui.md).
 
 ## Layout

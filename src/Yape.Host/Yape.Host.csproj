@@ -37,6 +37,27 @@
   </ItemGroup>
 
   <!--
+    Stitching (Develop/Stitcher.cs): OpenCV through OpenCvSharp (both Apache-2.0). The native runtime per target
+    platform, like ONNX Runtime below.
+  -->
+  <ItemGroup>
+    <PackageReference Include="OpenCvSharp4" Version="4.13.0.20261107" />
+    <PackageReference Include="OpenCvSharp4.runtime.win" Version="4.13.0.20261107" Condition="'$(YapeDirectML)' == 'true'" />
+    <PackageReference Include="OpenCvSharp4.official.runtime.linux-x64" Version="4.13.0.20261107" Condition="'$(YapeDirectML)' != 'true'" />
+  </ItemGroup>
+  <!--
+    The Windows runtime also ships OpenCV's FFmpeg plugin (video I/O, LGPL, 28 MB), loaded only for video: yape
+    reads no video, so it's left out of the build. (The Linux runtime links FFmpeg in statically — to settle
+    before a Linux release.)
+  -->
+  <Target Name="YapeDropOpenCvFfmpeg" AfterTargets="ResolvePackageAssets">
+    <ItemGroup>
+      <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems)" Condition="$([System.String]::Copy('%(Filename)').StartsWith('opencv_videoio_ffmpeg'))" />
+      <NativeCopyLocalItems Remove="@(NativeCopyLocalItems)" Condition="$([System.String]::Copy('%(Filename)').StartsWith('opencv_videoio_ffmpeg'))" />
+    </ItemGroup>
+  </Target>
+
+  <!--
     AI masks (Ai/AiMasks.cs). Windows gets the DirectML build (any DirectX 12 GPU; it includes the CPU provider
     too, the fallback); elsewhere the CPU build. Chosen by the target runtime when there is one (packaging
     publishes win-x64 / linux-x64), else by the machine building. Both pinned to 1.24.4, the last DirectML

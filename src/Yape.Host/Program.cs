@@ -88,6 +88,8 @@ public static class Program
         builder.Services.AddSingleton<Ai.ModelStore>();
         builder.Services.AddSingleton(sp => new Ai.AiMasks(sp.GetRequiredService<ILogger<Ai.AiMasks>>()));
         builder.Services.AddSingleton<Exporter>();
+        builder.Services.AddSingleton<Stitching>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<Stitching>());
         builder.Services.AddHostedService(sp => sp.GetRequiredService<Exporter>());
         builder.Services.AddSingleton<Scanner>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<Scanner>());
@@ -106,6 +108,7 @@ public static class Program
         app.MapLibraryEndpoints();
         app.MapCullingEndpoints();
         app.MapDevelopEndpoints();
+        app.MapStitchEndpoints();
         Ai.AiEndpoints.MapAiEndpoints(app);
         app.MapMcpSettings();
         app.MapMcp("/mcp");

@@ -332,12 +332,31 @@ The plan, of which the rest is still to come:
 
 ## 7. Stitching
 
-- Select overlapping frames → **Stitch panorama**: OpenCV's stitcher (feature matching, bundle adjustment,
-  spherical/cylindrical warp, seam finding, multi-band blending), run on a background job with progress.
-- Inputs are rendered with a *shared* recipe first (same WB/exposure), so seams don't show tone jumps.
-- The result is a **derived photo** — a new file in a `yape-derived` folder next to the sources, linked to them —
-  that you edit like any other.
-- Later, same mechanism: exposure fusion (Mertens) for bracketed JPEGs, focus stacking.
+- **Built** (`Develop/Stitching.cs`): select overlapping frames → *Stitch a panorama…* (palette) → **Panorama**
+  (a camera turned in place: spherical warp) or **Flat** (scans, a drone: affine). OpenCV's stitcher via
+  OpenCvSharp 4.13 (feature matching, bundle adjustment, warp, seam finding, exposure compensation, multi-band
+  blending), on a background job, one at a time; "Stitching N photos…" in the status bar, a notice with *Open*.
+- Inputs are rendered with a **shared** edit — the first photo's, minus what must differ per frame or comes after
+  stitching (geometry, masks, vignette, grain, blur, sharpening) — so seams don't show tone jumps.
+- The result is a **derived photo**: a new file in `yape-derived` next to the sources (originals never written;
+  never overwritten — `… panorama 2.jpg`), named `{first}-{last} panorama`, JPEG q95 (TIFF if a source is), the first
+  frame's EXIF (date, camera) with orientation reset. The stitcher's ragged black surround is cut by a **crop
+  edit**, not by cutting pixels: the largest upright rectangle without the surround (black reachable from the
+  edges, on a ≤ 1000 px copy; black inside the photo stays), written to the new file's sidecar, which the scan
+  picks up as its edit (MarksStore.Seed) — so the edges can be had back by resetting the crop.
+- 8 bits: the stitcher composes in 8 bits; the panorama is then edited in the 16-bit pipeline like any photo.
+- Errors in words: too little overlap, nothing to match (sky, water), inconsistent matches (try Flat).
+- MCP `stitch_panorama(ids, mode)` waits for the job and returns the new photo's id (and refuses with the same
+  reasons). Not part of Claude's undo — it's a new file; the user can delete it.
+- Packaging: the full Windows runtime (`OpenCvSharpExtern.dll`, 68 MB; the slim build has no `stitching`) minus
+  OpenCV's FFmpeg plugin (video I/O, LGPL, 28 MB — yape reads no video). Linux: the official full runtime (needs
+  GTK3, which Photino's WebKitGTK brings anyway; it links FFmpeg statically — to settle before a Linux release).
+  **Before a release:** OpenCV's and OpenCvSharp's Apache-2.0 text and OpenCV's third-party notices into
+  `licenses/` (the packages ship none).
+- Tested on synthetic frames (a 3000 px scene cut into 3 overlapping frames): Panorama 2998×1000 in ~1.5–5 s,
+  Flat exactly 3000×1000 in 0.4 s; seams invisible. Real handheld panoramas: not yet.
+- Later, same mechanism: exposure fusion (Mertens) for bracketed JPEGs, focus stacking; linking a derived photo
+  to its sources.
 
 ## 8. Export
 
@@ -450,5 +469,5 @@ logos, no claim of accuracy.
 5. MCP: read + cull tools and contact sheets; then develop/export tools.
 6. Profiles & film sims, presets, Auto.
 7. Local adjustments: gradients and radial ✓, AI subject/background/sky ✓, edge refinement ✓, background blur ✓; brush, range masks.
-8. Stitching.
+8. Stitching ✓ (panorama, flat).
 9. Tags/collections, then CLIP search.
