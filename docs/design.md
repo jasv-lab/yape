@@ -351,8 +351,14 @@ The plan, of which the rest is still to come:
 - Packaging: the full Windows runtime (`OpenCvSharpExtern.dll`, 68 MB; the slim build has no `stitching`) minus
   OpenCV's FFmpeg plugin (video I/O, LGPL, 28 MB — yape reads no video). Linux: the official full runtime (needs
   GTK3, which Photino's WebKitGTK brings anyway; it links FFmpeg statically — to settle before a Linux release).
-  **Before a release:** OpenCV's and OpenCvSharp's Apache-2.0 text and OpenCV's third-party notices into
-  `licenses/` (the packages ship none).
+  The packages ship no license texts, so `src/Yape.Host/licenses/opencv/` holds them (shipped to `licenses/opencv/`
+  in Windows builds): what the DLL contains was read from OpenCV's build report inside it and the libraries'
+  embedded identification strings — OpenCV + contrib, zlib, libjpeg-turbo, libwebp, libpng, libtiff, OpenJPEG,
+  OpenEXR, protobuf, flatbuffers, Intel ITT, **Intel IPP** (Intel Simplified Software License: redistribution with
+  its notice, no modification), Tesseract with Leptonica, libcurl (Schannel), libarchive, bzip2, liblzma — each
+  text fetched from its project at the matching version; README.txt there is the index. The build has
+  `OPENCV_ENABLE_NONFREE` on (patented algorithms like SURF are inside); the stitcher uses ORB (checked in
+  OpenCV 4.13's stitcher.cpp). Linux's runtime differs: its notices are still to do.
 - Tested on synthetic frames (a 3000 px scene cut into 3 overlapping frames): Panorama 2998×1000 in ~1.5–5 s,
   Flat exactly 3000×1000 in 0.4 s; seams invisible. Real handheld panoramas: not yet.
 - Later, same mechanism: exposure fusion (Mertens) for bracketed JPEGs, focus stacking; linking a derived photo

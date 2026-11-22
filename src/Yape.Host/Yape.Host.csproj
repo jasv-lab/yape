@@ -50,6 +50,14 @@
     reads no video, so it's left out of the build. (The Linux runtime links FFmpeg in statically — to settle
     before a Linux release.)
   -->
+  <!-- What's inside OpenCvSharpExtern.dll, and the license of each part (licenses/opencv/README.txt). -->
+  <ItemGroup Condition="'$(YapeDirectML)' == 'true'">
+    <Content Include="licenses\opencv\**" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(YapeDirectML)' != 'true'">
+    <None Remove="licenses\opencv\**" />
+    <Content Remove="licenses\opencv\**" />
+  </ItemGroup>
   <Target Name="YapeDropOpenCvFfmpeg" AfterTargets="ResolvePackageAssets">
     <ItemGroup>
       <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems)" Condition="$([System.String]::Copy('%(Filename)').StartsWith('opencv_videoio_ffmpeg'))" />
