@@ -12,7 +12,7 @@ import { CdkMenu, CdkMenuItem, CdkMenuTrigger } from '@angular/cdk/menu'
 import { Commands } from '../core/commands'
 import { UiState } from '../core/ui-state'
 import { Icon } from '../ui/icon'
-import { Develop, FEATHER, Mask, MASK_SLIDERS, Recipe, Section, SECTIONS } from './develop'
+import { BLUR_RANGE, Develop, FEATHER, Mask, MASK_SLIDERS, Recipe, Section, SECTIONS } from './develop'
 import { HistogramView } from './histogram'
 import { LookPicker } from './look-picker'
 import { Slider } from './slider'
@@ -92,6 +92,35 @@ import { Slider } from './slider'
                 [value]="develop.recipe()[d.key] ?? 0"
                 (changed)="develop.setValue(d.key, $event.value, $event.phase)"
               />
+            }
+            @if (s.id === 'effects' && develop.recipe().blur) {
+              <y-slider
+                [def]="blurRange"
+                [value]="develop.recipe().blurRange ?? 15"
+                (changed)="develop.setValue(blurRange.key, $event.value, $event.phase)"
+              />
+              <div class="flex items-center gap-2 px-3 pt-1 text-[12px]">
+                <span class="text-muted">Focus</span>
+                <span class="flex-1 truncate">{{
+                  develop.recipe().focusX === undefined ? 'Automatic (the subject)' : 'A point you picked'
+                }}</span>
+                @if (develop.recipe().focusX !== undefined) {
+                  <button class="btn h-6 px-2" (click)="develop.setFocus(null)">Auto</button>
+                }
+                <button
+                  class="btn h-6 px-2"
+                  [class.btn-primary]="develop.pickingFocus()"
+                  title="Then click the photo where it should be sharp"
+                  (click)="develop.pickingFocus.set(!develop.pickingFocus())"
+                >
+                  Pick
+                </button>
+              </div>
+              @if (develop.maskBusy(); as busy) {
+                <p class="flex items-center gap-2 px-3 py-1 text-[12px] text-muted">
+                  <y-icon name="loader" [size]="13" class="animate-spin" />{{ busy }}
+                </p>
+              }
             }
           </div>
         }
@@ -242,6 +271,7 @@ export class EditPanel {
   protected readonly masks = computed(() => this.develop.recipe().masks ?? [])
   protected readonly maskSliders = MASK_SLIDERS
   protected readonly feather = FEATHER
+  protected readonly blurRange = BLUR_RANGE
   private readonly masksSection = viewChild.required<ElementRef<HTMLElement>>('masksSection')
 
   constructor() {

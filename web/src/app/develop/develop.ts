@@ -23,6 +23,11 @@ export type Recipe = Partial<Record<SliderKey, number>> & {
   crop?: Rect
   /** Local adjustments, in order (Develop/Recipe.cs Mask). */
   masks?: Mask[]
+  /** Background blur: how much depth stays sharp, 0–100; absent = 15. */
+  blurRange?: number
+  /** The point focused on (fractions of the frame before the crop); absent = automatic (the subject). */
+  focusX?: number
+  focusY?: number
 }
 
 /** The sliders a mask has (the Light and Color ones). */
@@ -166,6 +171,7 @@ export type SliderKey =
   | 'sharpening'
   | 'vignette'
   | 'grain'
+  | 'blur'
 
 export interface SliderDef {
   key: SliderKey
@@ -226,7 +232,11 @@ export const SECTIONS: Section[] = [
   {
     id: 'effects',
     label: 'Effects',
-    sliders: [B('vignette', 'Vignette'), { key: 'grain', label: 'Grain', min: 0, max: 100, step: 1 }],
+    sliders: [
+      B('vignette', 'Vignette'),
+      { key: 'grain', label: 'Grain', min: 0, max: 100, step: 1 },
+      { key: 'blur', label: 'Background blur', min: 0, max: 100, step: 1 },
+    ],
   },
 ]
 
@@ -236,6 +246,16 @@ export const ALL_SLIDERS = SECTIONS.flatMap((s) => s.sliders)
 export const MASK_SLIDERS = SECTIONS.filter((s) => s.id === 'light' || s.id === 'color').flatMap(
   (s) => s.sliders,
 ) as (SliderDef & { key: MaskSliderKey })[]
+/** How much depth stays sharp around the focus (shown once Background blur is on). */
+export const BLUR_RANGE: SliderDef = {
+  key: 'blurRange' as SliderKey,
+  label: 'Focus range',
+  min: 0,
+  max: 100,
+  step: 1,
+  neutral: 15,
+}
+
 export const FEATHER: SliderDef = {
   key: 'feather' as SliderKey,
   label: 'Feather',
@@ -266,6 +286,13 @@ export function clean(r: Recipe): Recipe {
   if (r.crop && !isFull(r.crop)) out.crop = r.crop
   for (const s of ALL_SLIDERS) if (r[s.key]) out[s.key] = r[s.key]
   if (r.masks?.length) out.masks = r.masks.map(cleanMask)
+  if (r.blur) {
+    if (r.blurRange !== undefined && r.blurRange !== 15) out.blurRange = r.blurRange
+    if (r.focusX !== undefined && r.focusY !== undefined) {
+      out.focusX = Math.round(r.focusX * 1e4) / 1e4
+      out.focusY = Math.round(r.focusY * 1e4) / 1e4
+    }
+  }
   return out
 }
 
@@ -311,6 +338,7 @@ export class Develop {
     const hover = this.hoverLook()
     const draft = this.cropDraft()
     let r = this.recipe()
+    this.aiRevision()
     if (hover !== undefined) r = { ...r, look: hover ?? undefined, lookAmount: undefined }
     // Crop mode shows the whole frame (turned, not straightened or cropped): the overlay does the rest.
     if (draft) r = { ...r, rotate: draft.rotate, angle: undefined, crop: undefined }
@@ -320,6 +348,11 @@ export class Develop {
   readonly cropDraft = signal<CropDraft | null>(null)
   /** The mask being worked on (its index): its handles show on the photo, its sliders in the panel. */
   readonly selectedMask = signal<number | null>(null)
+  /** Picking the point to focus on (background blur): the next click on the photo sets it. */
+  readonly pickingFocus = signal(false)
+  /** Bumped when a photo's depth or subject map becomes ready, so the preview renders again with it. */
+  private readonly aiRevision = signal(0)
+  private readonly depthAsked = new Set<number>()
   /** An AI mask being made (or its model downloaded): what the Masks section says meanwhile. */
   readonly maskBusy = signal<string | null>(null)
   /** Show the selected mask as a red tint over the photo (while placing it, or asked for). */
@@ -464,6 +497,7 @@ export class Develop {
     this.recipe.set({})
     this.cropDraft.set(null)
     this.selectedMask.set(null)
+    this.pickingFocus.set(false)
     this.loaded.set(false)
     this.http.get<Recipe>(`/api/develop/${id}/recipe`).subscribe((r) => {
       if (this.photoId() !== id) return
@@ -535,6 +569,7 @@ export class Develop {
   }
 
   setValue(key: SliderKey, value: number, phase: 'start' | 'move' | 'end' | 'set') {
+    if (key === 'blur' && value > 0) this.ensureDepth()
     if (phase === 'start') {
       this.gestureBefore = this.recipe()
       this.dragging.set(true)
@@ -551,6 +586,40 @@ export class Develop {
     this.commit(
       before,
       key === LOOK_AMOUNT.key ? 'Look amount' : ALL_SLIDERS.find((s) => s.key === key)!.label,
+    )
+  }
+
+  /**
+   * Background blur works from a depth map (made once per photo; the model is downloaded once, after asking) and,
+   * for the automatic focus, the subject mask — made too if its model is already there, never asked for.
+   */
+  private ensureDepth() {
+    const id = this.photoId()
+    if (id === null || this.depthAsked.has(id)) return
+    this.depthAsked.add(id)
+    this.maskBusy.set('Finding depth…')
+    this.aiModels.prepare(id, 'depth').subscribe((ok) => {
+      this.maskBusy.set(null)
+      if (!ok) {
+        this.depthAsked.delete(id)
+        if (this.photoId() === id && this.recipe().blur)
+          this.replace({ ...this.recipe(), blur: undefined }, 'Background blur')
+        return
+      }
+      this.aiRevision.update((v) => v + 1)
+      this.http
+        .post(`/api/develop/${id}/masks/subject`, {})
+        .pipe(catchError(() => of(null)))
+        .subscribe((r) => r && this.aiRevision.update((v) => v + 1))
+    })
+  }
+
+  /** Sets the point to focus on (frame fractions before the crop), or back to automatic with null. */
+  setFocus(point: { x: number; y: number } | null) {
+    this.pickingFocus.set(false)
+    this.replace(
+      { ...this.recipe(), focusX: point?.x, focusY: point?.y },
+      point ? 'Focus point' : 'Automatic focus',
     )
   }
 

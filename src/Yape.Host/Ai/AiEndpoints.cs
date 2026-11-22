@@ -23,7 +23,7 @@ public static class AiEndpoints
         app.MapPost("/api/develop/{id:long}/masks/{kind}", async (long id, string kind, LibraryStore library, ModelStore models,
             AiMasks masks, CancellationToken ct) =>
         {
-            if (!Mask.IsAi(kind)) return Results.BadRequest(new { error = $"'{kind}' isn't an AI mask." });
+            if (!Mask.IsAi(kind) && kind != ModelStore.Depth) return Results.BadRequest(new { error = $"'{kind}' isn't an AI mask." });
             if (library.File(id) is not { } file) return Results.NotFound();
             if (masks.Has(file.Fingerprint, kind)) return Results.Ok(new { ready = true });
             var model = ModelStore.ForKind(kind);

@@ -265,10 +265,22 @@ The plan, of which the rest is still to come:
   color pass blends the two outputs per pixel by the mask's alpha — one extra lookup per mask, no new pipeline.
   Clarity/sharpening locals reuse Detail.cs weighted by the mask. AI masks are inferred at ~1024 px and upsampled
   edge-aware (guided filter against the photo) so edges hold at export size.
-- **Background blur ("bokeh"):** a depth model (monocular depth) + the subject mask drive a variable-radius lens
-  blur (disc kernel, highlights lifted so lights become bokeh balls, focus plane picked by clicking). Honest
-  limits: it's synthetic — hair, glass and fine edges halo; it works on portraits and clear subjects, and the
-  amount slider should default low.
+- **Background blur ("bokeh") — built** (`Develop/LensBlur.cs`). Recipe: `blur` 0–100 (the largest blur is 2.5 %
+  of the long edge), `blurRange` (depth that stays sharp, default 15), `focusX/Y` (a point in the frame before
+  the crop; absent = automatic). Depth: **Depth Anything V2 Small, fp16** (onnx-community export, 49.6 MB,
+  Apache-2.0 — Base/Large/Giant are CC-BY-NC, so not those), the photo's own aspect at a 518 px short side
+  (multiples of 14), relative inverse depth stretched between its 1st and 99th percentiles, refined against the
+  photo like the masks (without the binary step: depth is continuous), cached the same way. ~0.7 s a photo on
+  DirectML (Arc iGPU) plus ~0.1 s refinement; the first run ever compiles shaders (~20 s).
+  The blur: circle of confusion ∝ |inverse depth − focus depth| beyond the range — what a lens does. Focus: the
+  picked point (median depth around it), else the subject (mean depth under its mask, which also keeps the
+  subject sharp), else the nearest things in view (90th percentile). Four disc-blur layers of growing radius,
+  each at a resolution where its disc is ≤ 6 px (so an export's 120 px blur costs what a preview's 25 px does),
+  blended per pixel by its CoC; each layer averages only pixels at least that blurry (normalized convolution),
+  so a sharp subject doesn't smear into the blur beside it. Linear light, highlights lifted ×4 before blurring
+  so lights open into discs; in-focus pixels stay bit for bit. ~50–90 ms on a 1024 px preview.
+  Honest limits: it's synthetic — hair, glass and fine edges can halo, and things in front of the focus blur
+  without spreading over what's behind them; it works on portraits and clear subjects.
 - **Models:** ONNX Runtime (§11; DirectML on Windows, CPU elsewhere), downloaded on first use into the cache, not
   bundled (tens to ~100 MB each). License checked per model before we pick it — e.g. Depth Anything V2 *Small* is
   Apache-2.0 while its larger variants are non-commercial.
@@ -437,6 +449,6 @@ logos, no claim of accuracy.
 4. Develop: recipe model, renderer + LUT compile, basic sliders, histogram, export.
 5. MCP: read + cull tools and contact sheets; then develop/export tools.
 6. Profiles & film sims, presets, Auto.
-7. Local adjustments: gradients and radial ✓, AI subject/background/sky ✓, edge refinement ✓; background blur; brush, range masks.
+7. Local adjustments: gradients and radial ✓, AI subject/background/sky ✓, edge refinement ✓, background blur ✓; brush, range masks.
 8. Stitching.
 9. Tags/collections, then CLIP search.

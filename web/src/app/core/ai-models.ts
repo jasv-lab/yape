@@ -47,7 +47,7 @@ export class AiModels {
   }
 
   /** Makes sure photo `id` has its `kind` mask (seconds the first time). Emits true when it's there. */
-  prepare(id: number, kind: 'subject' | 'sky'): Observable<boolean> {
+  prepare(id: number, kind: 'subject' | 'sky' | 'depth'): Observable<boolean> {
     return this.http.post(`/api/develop/${id}/masks/${kind}`, {}).pipe(
       map(() => true),
       catchError((e: HttpErrorResponse) => {

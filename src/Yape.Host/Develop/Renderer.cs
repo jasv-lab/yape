@@ -91,6 +91,16 @@ public static class Renderer
             Detail.Apply(px.Data, w, h, recipe.Clarity / 100, recipe.Sharpening / 100);
             Mark("detail");
         }
+        if (recipe.Blur > 0 && ai?.Invoke(Ai.ModelStore.Depth) is { } depthMap)
+        {
+            // Depth and the subject are read like AI masks: through the crop, straightening and turns.
+            var depth = new MaskField(new Mask { Kind = Mask.Subject }, null!, w, h, recipe, depthMap);
+            var subject = recipe.FocusX is null && ai(Mask.Subject) is { } subjectMap
+                ? new MaskField(new Mask { Kind = Mask.Subject }, null!, w, h, recipe, subjectMap)
+                : null;
+            LensBlur.Apply(px, recipe, depth.At, subject is null ? null : subject.At);
+            Mark("blur");
+        }
         if (recipe.Grain > 0)
         {
             GrainPass(px.Data, w, h, recipe.Grain / 100, seed);

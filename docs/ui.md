@@ -131,7 +131,7 @@ out Lightroom's `\` for before/after.
   panel). Top to bottom: **histogram** (RGB screen-blended over luminance, clipping ticks at the ends), **Auto**
   (Shift+A) and **Reset**, then the sections in the order you'd work: **Light** (Exposure, Contrast,
   Highlights, Shadows, Whites, Blacks), **Color** (Temperature, Tint, Vibrance, Saturation), **Detail**
-  (Clarity, Sharpening), **Effects** (Vignette, Grain). Sections collapse (remembered); a section's reset shows
+  (Clarity, Sharpening), **Effects** (Vignette, Grain, Background blur). Sections collapse (remembered); a section's reset shows
   only when something in it moved. Crop, curve and per-hue mixer: next.
 - **Look** (between Auto/Reset and Light): tabs All / Color / B&W / Imported, a 3-column grid of live tiles of
   this photo through each look with the rest of the edit applied (re-rendered when the edit settles, not on
@@ -161,6 +161,10 @@ out Lightroom's `\` for before/after.
   it on. **Invert** turns it inside out (darken everything but a subject). Rows show what a mask does
   ("Exposure −0.6"); the trash removes one. **Esc** puts the mask down (handles go away) before anything else.
   Each drag, slider or toggle is one undo step.
+- **Background blur** (Effects): a shallow depth of field from a depth model. The first time on a photo it finds
+  the depth (the model is downloaded once, after asking); then **Focus range** (how much depth stays sharp) and
+  **Focus**: automatic (on the subject — its mask, if the subject model is there, keeps it sharp) or **Pick**, then
+  click the photo where it should be sharp (crosshair cursor; Esc cancels). *Auto* goes back to automatic.
 - **AI masks** (the ✦ button in the Masks header): **Subject**, **Background** (the subject inverted) or **Sky**,
   found in the photo itself. The first time, yape asks before downloading the model (size, source, license;
   progress in the status bar); after that, a photo's mask takes a moment once ("Finding the subject…": ~2 s with a GPU,

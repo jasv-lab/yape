@@ -77,6 +77,7 @@ const MAX_ZOOM = 8
           #stage
           class="stage relative min-h-0 min-w-0 flex-1 overflow-hidden"
           [class.zoomed]="zoomed()"
+          [class.picking]="develop.pickingFocus()"
           (mousedown)="onDown($event)"
           (click)="onStageClick($event)"
           (wheel)="onWheel($event)"
@@ -183,6 +184,9 @@ const MAX_ZOOM = 8
     }
     .photo {
       position: absolute;
+    }
+    .stage.picking {
+      cursor: crosshair;
     }
     /* Clicks, Space and the keys glide; the wheel and drags follow the hand directly. */
     .photo.anim {
@@ -507,6 +511,12 @@ export class PhotoView {
       return
     }
     // Esc puts a selected mask down first (its handles go away), before it would close anything.
+    if (e.key === 'Escape' && this.develop.pickingFocus()) {
+      e.preventDefault()
+      e.stopPropagation()
+      this.develop.pickingFocus.set(false)
+      return
+    }
     if (e.key === 'Escape' && this.develop.selectedMask() !== null) {
       e.preventDefault()
       e.stopPropagation()
@@ -664,6 +674,16 @@ export class PhotoView {
     // A click (not the end of a drag) toggles 100 % at that spot.
     if (this.dragging?.moved || this.develop.cropDraft()) return
     const rect = this.stage()!.nativeElement.getBoundingClientRect()
+    // Picking the focus for background blur: the click is the point, in the frame before the crop.
+    if (this.develop.pickingFocus()) {
+      const b = this.box()
+      const fx = (e.clientX - rect.left - b.x) / b.w
+      const fy = (e.clientY - rect.top - b.y) / b.h
+      if (fx < 0 || fy < 0 || fx > 1 || fy > 1) return
+      const c = this.develop.recipe().crop ?? { x: 0, y: 0, w: 1, h: 1 }
+      this.develop.setFocus({ x: c.x + fx * c.w, y: c.y + fy * c.h })
+      return
+    }
     this.toggleZoom({ x: e.clientX - rect.left, y: e.clientY - rect.top })
   }
 }

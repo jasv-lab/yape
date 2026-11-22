@@ -341,12 +341,16 @@ public sealed class YapeTools(
         "exposure: -0.6}; light a face: {kind: \"radial\", cx: 0.5, cy: 0.4, rx: 0.12, ry: 0.18, exposure: 0.4}. " +
         "AI masks need no coordinates: {kind: \"subject\"} (the main subject; invert: true = the background) or {kind: \"sky\"}, " +
         "found by a model in the photo itself — e.g. pop the subject: [{kind: \"subject\", exposure: 0.3}, {kind: \"subject\", " +
-        "invert: true, exposure: -0.4, saturation: -20}]. Check the result with render_preview.";
+        "invert: true, exposure: -0.4, saturation: -20}]. Check the result with render_preview. " +
+        "Background blur (a shallow depth of field from a depth model): blur 0..100; blurRange 0..100 (how much depth " +
+        "stays sharp, default 15); focusX, focusY (both, fractions of the frame before the crop) = where it's sharp, " +
+        "null = automatic (on the subject). Subtle is usually best (20-50); look at the result before saving.";
 
     static readonly HashSet<string> Settable =
     [
         "exposure", "contrast", "highlights", "shadows", "whites", "blacks", "temp", "tint", "vibrance", "saturation",
         "clarity", "sharpening", "vignette", "grain", "look", "lookAmount", "rotate", "angle", "crop", "masks",
+        "blur", "blurRange", "focusX", "focusY",
     ];
 
     /// <summary>Applies a JSON object of changes to a recipe (snake_case accepted), validating keys and the look.</summary>
@@ -388,15 +392,20 @@ public sealed class YapeTools(
     async Task PrepareAiMasks(IEnumerable<(long Id, Recipe Recipe)> items, CancellationToken ct)
     {
         foreach (var (id, recipe) in items)
-            foreach (var kind in (recipe.Masks ?? []).Where(m => m.Ai).Select(m => m.Kind).Distinct())
+            foreach (var kind in (recipe.Masks ?? []).Where(m => m.Ai).Select(m => m.Kind)
+                         .Concat(recipe.Blur > 0 ? [Ai.ModelStore.Depth] : []).Distinct())
             {
                 var file = library.File(id) ?? throw new McpException($"No photo {id}.");
                 if (aiMasks.Has(file.Fingerprint, kind)) continue;
                 var model = Ai.ModelStore.ForKind(kind);
                 if (!Ai.ModelStore.IsReady(model))
-                    throw new McpException($"{kind} masks need the {model.Name} model ({model.Size / 1_000_000} MB, {model.License}), " +
-                                           "which isn't downloaded. Ask the user to add one AI mask in yape's Edit panel (Masks → AI) " +
-                                           "once: yape asks before downloading it.");
+                    throw new McpException(kind == Ai.ModelStore.Depth
+                        ? $"Background blur needs the {model.Name} model ({model.Size / 1_000_000} MB, {model.License}), which " +
+                          "isn't downloaded. Ask the user to move the Background blur slider in yape's Edit panel once: yape " +
+                          "asks before downloading it."
+                        : $"{kind} masks need the {model.Name} model ({model.Size / 1_000_000} MB, {model.License}), " +
+                          "which isn't downloaded. Ask the user to add one AI mask in yape's Edit panel (Masks → AI) " +
+                          "once: yape asks before downloading it.");
                 await Task.Run(() => aiMasks.Get(file.Path, file.Fingerprint, kind), ct);
             }
     }

@@ -167,6 +167,13 @@ public sealed record Recipe
     // Effects
     public double Vignette { get; init; }
     public double Grain { get; init; }
+    /// <summary>Background blur (Develop/LensBlur.cs), 0–100: a shallow depth of field from a depth model.</summary>
+    public double Blur { get; init; }
+    /// <summary>How much depth stays sharp around the focus, 0–100; null = 15.</summary>
+    public double? BlurRange { get; init; }
+    /// <summary>The point focused on, fractions of the frame before the crop (like masks); null = automatic (the subject).</summary>
+    public double? FocusX { get; init; }
+    public double? FocusY { get; init; }
 
     // Local adjustments, in order; null when there are none.
     public Mask[]? Masks { get; init; }
@@ -271,6 +278,10 @@ public sealed record Recipe
             Sharpening = C(Sharpening, 0, 100),
             Vignette = C(Vignette, -100, 100),
             Grain = C(Grain, 0, 100),
+            Blur = C(Blur, 0, 100),
+            BlurRange = BlurRange is { } br && double.IsFinite(br) && Math.Abs(br - 15) > 1e-9 ? Math.Round(Math.Clamp(br, 0, 100), 2) : null,
+            FocusX = FocusX is { } fx && FocusY is { } && double.IsFinite(fx) ? Math.Round(Math.Clamp(fx, 0, 1), 4) : null,
+            FocusY = FocusY is { } fy && FocusX is { } && double.IsFinite(fy) ? Math.Round(Math.Clamp(fy, 0, 1), 4) : null,
             Masks = Masks is { Length: > 0 } ? Masks.Where(m => m is not null).Take(Mask.Max).Select(m => m.Clamped()).ToArray() : null,
         };
     }

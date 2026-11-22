@@ -168,7 +168,7 @@ public sealed class AiMasks(ILogger<AiMasks> log, string? cacheDir = null)
                 var refine = System.Diagnostics.Stopwatch.StartNew();
                 var guide = Renderer.Load(path, RefinedSize);
                 var tLoad = refine.ElapsedMilliseconds;
-                map = Refine(coarse, guide, model.Input);
+                map = Refine(coarse, guide, model.Input, feather: model.Output != "depth");
                 log.LogInformation("Refined {Kind} mask to {W}x{H}: decode {Load} ms, filter {Ms} ms", kind, map.Width, map.Height,
                     tLoad, refine.ElapsedMilliseconds - tLoad);
                 log.LogInformation("{Kind} mask of {Path} in {Ms} ms", kind, Path.GetFileName(path), sw.ElapsedMilliseconds);
@@ -208,7 +208,7 @@ public sealed class AiMasks(ILogger<AiMasks> log, string? cacheDir = null)
     /// vary slowly — then scaled up and applied to the full-size photo, which is where the edges come from.
     /// 16× fewer pixels for the ~30 box filters.
     /// </summary>
-    public static AiMaskMap Refine(AiMaskMap coarse, Pixels guide, int modelInput, float eps = 1e-3f)
+    public static AiMaskMap Refine(AiMaskMap coarse, Pixels guide, int modelInput, float eps = 1e-3f, bool feather = true)
     {
         var (w, h) = (guide.Width, guide.Height);
         var n = w * h;
@@ -218,7 +218,7 @@ public sealed class AiMasks(ILogger<AiMasks> log, string? cacheDir = null)
         // a guided filter keeps what's in a flat area. So it's made nearly binary first — the edge where the model
         // put it, at 0.5 — and the filter gives softness back only where the photo has it ("guided feathering",
         // He et al.). Not for a fine model (subject, 2×): that would cut its real soft edges, like hair.
-        var harden = scale > 3;
+        var harden = feather && scale > 3; // never for depth: it's continuous
         // The guide in encoded (perceptual) 0…1, one plane per channel; the mask scaled up to it.
         var I = new float[3][];
         for (var c = 0; c < 3; c++) I[c] = new float[n];
@@ -399,18 +399,30 @@ public sealed class AiMasks(ILogger<AiMasks> log, string? cacheDir = null)
 
     AiMaskMap Compute(string path, ModelInfo model)
     {
-        var s = model.Input;
         var sw = System.Diagnostics.Stopwatch.StartNew();
-        var src = Renderer.Load(path, s);
+        // The input's size: what the model fixes, else (a dynamic export, like depth) the photo's aspect with the
+        // short side at model.Input and both sides a multiple of 14 (the ViT patch).
+        var meta = Session(model).Session.InputMetadata.Values.First().Dimensions;
+        var fixedSize = meta.Length == 4 && meta[2] > 0 && meta[3] > 0;
+        // Decoded just big enough: a fixed input's long side, or room for a 3:1 panorama's at the short side's size.
+        var src = Renderer.Load(path, fixedSize ? Math.Max(meta[2], meta[3]) : model.Input * 3);
+        int tw, th;
+        if (fixedSize)
+            (th, tw) = (meta[2], meta[3]);
+        else
+        {
+            var k = (double)model.Input / Math.Min(src.Width, src.Height);
+            (tw, th) = (Math.Max(14, (int)Math.Round(src.Width * k / 14) * 14), Math.Max(14, (int)Math.Round(src.Height * k / 14) * 14));
+        }
         using var img = src.ToImage();
-        using var square = img.Resize((double)s / img.Width, vscale: (double)s / img.Height, kernel: Enums.Kernel.Linear);
-        var px = Pixels.From(square);
-        var (w, h) = (px.Width, px.Height); // s×s, give or take rounding
-        var input = new DenseTensor<float>([1, 3, s, s]);
+        using var sized = img.Resize((double)tw / img.Width, vscale: (double)th / img.Height, kernel: Enums.Kernel.Linear);
+        var px = Pixels.From(sized);
+        var (w, h) = (px.Width, px.Height); // tw×th, give or take rounding
+        var input = new DenseTensor<float>([1, 3, th, tw]);
         ReadOnlySpan<float> mean = [0.485f, 0.456f, 0.406f];
         ReadOnlySpan<float> std = [0.229f, 0.224f, 0.225f];
-        for (var y = 0; y < s; y++)
-            for (var x = 0; x < s; x++)
+        for (var y = 0; y < th; y++)
+            for (var x = 0; x < tw; x++)
             {
                 var k = (Math.Min(y, h - 1) * w + Math.Min(x, w - 1)) * 3;
                 for (var c = 0; c < 3; c++)
@@ -450,6 +462,18 @@ public sealed class AiMasks(ILogger<AiMasks> log, string? cacheDir = null)
             if (model.Output == "sigmoid")
                 for (var i = 0; i < data.Length; i++)
                     data[i] = (byte)Math.Clamp((int)(255 / (1 + Math.Exp(-values[i])) + 0.5), 0, 255);
+            else if (model.Output == "depth")
+            {
+                // Relative inverse depth on no fixed scale: stretched between its 1st and 99th percentiles, so a
+                // few odd pixels don't squash the rest. Near = 1.
+                var sorted = (float[])values.Clone();
+                Array.Sort(sorted);
+                var lo = sorted[(int)(sorted.Length * 0.01)];
+                var hi = sorted[(int)(sorted.Length * 0.99)];
+                var range = Math.Max(hi - lo, 1e-6f);
+                for (var i = 0; i < data.Length; i++)
+                    data[i] = (byte)Math.Clamp((int)((values[i] - lo) / range * 255 + 0.5f), 0, 255);
+            }
             else
                 for (var i = 0; i < data.Length; i++)
                     data[i] = (byte)Math.Clamp((int)(values[i] * 255 + 0.5f), 0, 255);

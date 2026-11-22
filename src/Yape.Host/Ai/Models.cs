@@ -20,7 +20,7 @@ public sealed record ModelInfo(
     string Source,
     /// <summary>The square input the model takes (the photo is squeezed to it, as upstream does).</summary>
     int Input,
-    /// <summary>"sigmoid": the output is logits; "probability": it's 0…1 already.</summary>
+    /// <summary>"sigmoid": the output is logits; "probability": it's 0…1 already; "depth": relative inverse depth, any scale.</summary>
     string Output,
     /// <summary>Tried on the GPU (DirectML, Windows) — only where that was seen to work.</summary>
     bool Gpu);
@@ -39,6 +39,12 @@ public sealed class ModelStore(Events events, ILogger<ModelStore> log)
             "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/de15b22ba131738a16dff04aab8bdf8dc32e3ac1/onnx/model_fp16.onnx",
             114_538_221, "d39b897ceb16ae654c1731f3dba0cf9b368d9cae74b5a57459b455cc8bfec402",
             "MIT", "github.com/ZhengPeng7/BiRefNet", 1024, "sigmoid", Gpu: true),
+        // Depth Anything V2 Small, fp16 (the Small model is Apache-2.0; Base/Large/Giant are CC-BY-NC-4.0, so not those).
+        // Takes the photo's own aspect (sides a multiple of 14, the short one 518), answers relative inverse depth.
+        new("depth-anything-v2-small-fp16", "Depth (Depth Anything V2 Small)", "depth-anything-v2-small-fp16.onnx",
+            "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/4472b7362082ad9968fee890ca0f1e5aca36b93d/onnx/model_fp16.onnx",
+            49_642_442, "2df6223f206b5164e21f664ace61dabeb9bb6a49b8b5a3e00510b4807d0f5b04",
+            "Apache-2.0", "github.com/DepthAnything/Depth-Anything-V2", 518, "depth", Gpu: true),
         new("skyseg", "Sky (U²-Net sky segmentation)", "skyseg.onnx",
             "https://huggingface.co/JianyuanWang/skyseg/resolve/3ba8c6df1d9ba9ff26f637c7ba9568ac11a9aa7f/skyseg.onnx",
             175_997_079, "ab9c34c64c3d821220a2886a4a06da4642ffa14d5b30e8d5339056a089aa1d39",
@@ -52,8 +58,12 @@ public sealed class ModelStore(Events events, ILogger<ModelStore> log)
     {
         Develop.Mask.Subject => Get("birefnet-lite-fp16")!,
         Develop.Mask.Sky => Get("skyseg")!,
+        Depth => Get("depth-anything-v2-small-fp16")!,
         _ => throw new ArgumentException($"No model for '{kind}'."),
     };
+
+    /// <summary>Not a mask kind: the depth map background blur works from, made and cached the same way.</summary>
+    public const string Depth = "depth";
 
     public static ModelInfo? Get(string id) => All.FirstOrDefault(m => m.Id == id);
 
