@@ -153,6 +153,8 @@ public sealed record Recipe
     public double Shadows { get; init; }
     public double Whites { get; init; }
     public double Blacks { get; init; }
+    /// <summary>HDR from this one photo (Develop/ToneMap.cs), 0–100: local tone compression.</summary>
+    public double Hdr { get; init; }
 
     // Color
     public double Temp { get; init; }
@@ -270,6 +272,7 @@ public sealed record Recipe
             Shadows = C(Shadows, -100, 100),
             Whites = C(Whites, -100, 100),
             Blacks = C(Blacks, -100, 100),
+            Hdr = C(Hdr, 0, 100),
             Temp = C(Temp, -100, 100),
             Tint = C(Tint, -100, 100),
             Vibrance = C(Vibrance, -100, 100),

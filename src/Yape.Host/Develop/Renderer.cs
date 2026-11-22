@@ -86,6 +86,11 @@ public static class Renderer
         ColorPass(src.Data, dst, w, h, lut, recipe.Vignette / 100 * 0.6, masks);
         Mark("color");
         var px = new Pixels(dst, w, h);
+        if (recipe.Hdr > 0)
+        {
+            ToneMap.Apply(px, recipe.Hdr / 100);
+            Mark("hdr");
+        }
         if (recipe.Clarity != 0 || recipe.Sharpening > 0)
         {
             Detail.Apply(px.Data, w, h, recipe.Clarity / 100, recipe.Sharpening / 100);

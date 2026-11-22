@@ -385,7 +385,9 @@ public sealed class YapeTools(
     const string RecipeHelp =
         "Changes are a JSON object of recipe settings; omitted ones stay as they are, null resets one, {\"reset\": true} starts from " +
         "neutral. Settings: exposure (EV, -5..5), contrast, highlights, shadows, whites, blacks, temp (warmer +), tint (magenta +), " +
-        "vibrance, saturation, clarity, vignette (darker corners -) all -100..100; sharpening, grain 0..100; look (a look id from " +
+        "vibrance, saturation, clarity, vignette (darker corners -) all -100..100; sharpening, grain 0..100; hdr 0..100 (HDR " +
+        "from this one photo: local tone compression, bright skies down and dark areas up, detail kept; 20-50 looks " +
+        "natural); look (a look id from " +
         "list_looks, or null for none), lookAmount (0..100, default 100); rotate (quarter turns clockwise 0-3), angle (straighten, " +
         "degrees clockwise, -45..45), crop ({x, y, w, h} as fractions of the turned frame; with an angle keep it inside the turned photo). " +
         "masks: local adjustments, a list that replaces the current one (read it with get_recipe first; [] or null removes all), " +
@@ -404,7 +406,7 @@ public sealed class YapeTools(
 
     static readonly HashSet<string> Settable =
     [
-        "exposure", "contrast", "highlights", "shadows", "whites", "blacks", "temp", "tint", "vibrance", "saturation",
+        "exposure", "contrast", "highlights", "shadows", "whites", "blacks", "hdr", "temp", "tint", "vibrance", "saturation",
         "clarity", "sharpening", "vignette", "grain", "look", "lookAmount", "rotate", "angle", "crop", "masks",
         "blur", "blurRange", "focusX", "focusY",
     ];

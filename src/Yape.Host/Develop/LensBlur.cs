@@ -20,8 +20,8 @@ public static class LensBlur
     const double MaxShare = 0.025;
     const int MaxLowRadius = 6;
 
-    static readonly float[] ToLinear = Enumerable.Range(0, 65536).Select(i => (float)ColorLut.Decode(i / 65535.0)).ToArray();
-    static readonly ushort[] ToEncoded = Enumerable.Range(0, 65536)
+    internal static readonly float[] ToLinear = Enumerable.Range(0, 65536).Select(i => (float)ColorLut.Decode(i / 65535.0)).ToArray();
+    internal static readonly ushort[] ToEncoded = Enumerable.Range(0, 65536)
         .Select(i => (ushort)Math.Clamp((int)(ColorLut.Encode(i / 65535.0) * 65535 + 0.5), 0, 65535)).ToArray();
 
     /// <summary>

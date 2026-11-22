@@ -39,6 +39,7 @@ export type MaskSliderKey = Extract<
   | 'shadows'
   | 'whites'
   | 'blacks'
+  | 'hdr'
   | 'temp'
   | 'tint'
   | 'vibrance'
@@ -212,6 +213,7 @@ export const SECTIONS: Section[] = [
       B('shadows', 'Shadows'),
       B('whites', 'Whites'),
       B('blacks', 'Blacks'),
+      { key: 'hdr', label: 'HDR', min: 0, max: 100, step: 1 },
     ],
   },
   {

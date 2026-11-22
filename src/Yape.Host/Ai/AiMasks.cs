@@ -230,7 +230,7 @@ public sealed class AiMasks(ILogger<AiMasks> log, string? cacheDir = null)
                 var i = y * w + x;
                 for (var c = 0; c < 3; c++) I[c][i] = guide.Data[i * 3 + c] / 65535f;
                 var v = coarse.Sample((x + 0.5) / w, (y + 0.5) / h);
-                p[i] = harden ? (float)Smooth((v - 0.35) / 0.3) : v;
+                p[i] = harden ? (float)Filters.Smooth((v - 0.35) / 0.3) : v;
             }
         });
 
@@ -240,16 +240,16 @@ public sealed class AiMasks(ILogger<AiMasks> log, string? cacheDir = null)
         var ln = lw * lh;
         var lr = Math.Max(1, r / sub);
         var Il = new float[3][];
-        for (var c = 0; c < 3; c++) Il[c] = Down(I[c], w, h, sub);
+        for (var c = 0; c < 3; c++) Il[c] = Filters.Down(I[c], w, h, sub);
 
         // What doesn't depend on the mask: the guide's window means and its 3×3 covariance (inverted, with eps).
         var mean = new float[3][];
-        for (var c = 0; c < 3; c++) mean[c] = Box(Il[c], lw, lh, lr);
+        for (var c = 0; c < 3; c++) mean[c] = Filters.Box(Il[c], lw, lh, lr);
         float[] Product(int c1, int c2)
         {
             var prod = new float[ln];
             for (var i = 0; i < ln; i++) prod[i] = Il[c1][i] * Il[c2][i];
-            return Box(prod, lw, lh, lr);
+            return Filters.Box(prod, lw, lh, lr);
         }
         var rr = Product(0, 0); var rg = Product(0, 1); var rb = Product(0, 2);
         var gg = Product(1, 1); var gb = Product(1, 2); var bb = Product(2, 2);
@@ -274,13 +274,13 @@ public sealed class AiMasks(ILogger<AiMasks> log, string? cacheDir = null)
         var b = new float[ln];
         for (var pass = 0; pass < Passes; pass++)
         {
-            var pl = Down(p, w, h, sub);
-            var meanP = Box(pl, lw, lh, lr);
+            var pl = Filters.Down(p, w, h, sub);
+            var meanP = Filters.Box(pl, lw, lh, lr);
             var cov = new float[3][];
             for (var c = 0; c < 3; c++)
             {
                 for (var i = 0; i < ln; i++) Ip[i] = Il[c][i] * pl[i];
-                cov[c] = Box(Ip, lw, lh, lr);
+                cov[c] = Filters.Box(Ip, lw, lh, lr);
             }
             for (var i = 0; i < ln; i++)
             {
@@ -293,10 +293,10 @@ public sealed class AiMasks(ILogger<AiMasks> log, string? cacheDir = null)
                 a[0][i] = ar; a[1][i] = ag; a[2][i] = ab;
                 b[i] = meanP[i] - ar * mean[0][i] - ag * mean[1][i] - ab * mean[2][i];
             }
-            var ma0 = Box(a[0], lw, lh, lr);
-            var ma1 = Box(a[1], lw, lh, lr);
-            var ma2 = Box(a[2], lw, lh, lr);
-            var mb = Box(b, lw, lh, lr);
+            var ma0 = Filters.Box(a[0], lw, lh, lr);
+            var ma1 = Filters.Box(a[1], lw, lh, lr);
+            var ma2 = Filters.Box(a[2], lw, lh, lr);
+            var mb = Filters.Box(b, lw, lh, lr);
             // Coefficients scaled up (bilinear), applied to the full-size guide.
             Parallel.For(0, h, y =>
             {
@@ -322,80 +322,6 @@ public sealed class AiMasks(ILogger<AiMasks> log, string? cacheDir = null)
         return new AiMaskMap(data, w, h);
     }
 
-    /// <summary>Averages sub×sub blocks (the last ones may be partial).</summary>
-    static float[] Down(float[] src, int w, int h, int sub)
-    {
-        if (sub == 1) return (float[])src.Clone();
-        var (lw, lh) = ((w + sub - 1) / sub, (h + sub - 1) / sub);
-        var dst = new float[lw * lh];
-        Parallel.For(0, lh, ly =>
-        {
-            for (var lx = 0; lx < lw; lx++)
-            {
-                float sum = 0;
-                var count = 0;
-                for (var y = ly * sub; y < Math.Min(h, ly * sub + sub); y++)
-                    for (var x = lx * sub; x < Math.Min(w, lx * sub + sub); x++)
-                    {
-                        sum += src[y * w + x];
-                        count++;
-                    }
-                dst[ly * lw + lx] = sum / count;
-            }
-        });
-        return dst;
-    }
-
-    static double Smooth(double t)
-    {
-        t = Math.Clamp(t, 0, 1);
-        return t * t * (3 - 2 * t);
-    }
-
-    /// <summary>Mean over a (2r+1)² window, clipped at the borders: running sums along rows, then columns.</summary>
-    static float[] Box(float[] src, int w, int h, int r)
-    {
-        var tmp = new float[src.Length];
-        var dst = new float[src.Length];
-        Parallel.For(0, h, y =>
-        {
-            var row = y * w;
-            double sum = 0;
-            for (var x = 0; x <= Math.Min(r, w - 1); x++) sum += src[row + x];
-            for (var x = 0; x < w; x++)
-            {
-                var lo = x - r;
-                var hi = x + r;
-                tmp[row + x] = (float)(sum / (Math.Min(hi, w - 1) - Math.Max(lo, 0) + 1));
-                if (hi + 1 < w) sum += src[row + hi + 1];
-                if (lo >= 0) sum -= src[row + lo];
-            }
-        });
-        // Columns: running sums per column, swept down the image a row at a time (cache-friendly), the columns
-        // split into strips across threads.
-        const int strip = 256;
-        Parallel.For(0, (w + strip - 1) / strip, block =>
-        {
-            var x0 = block * strip;
-            var x1 = Math.Min(w, x0 + strip);
-            var sums = new double[x1 - x0];
-            for (var y = 0; y <= Math.Min(r, h - 1); y++)
-                for (var x = x0; x < x1; x++) sums[x - x0] += tmp[y * w + x];
-            for (var y = 0; y < h; y++)
-            {
-                var lo = y - r;
-                var hi = y + r;
-                var count = (float)(Math.Min(hi, h - 1) - Math.Max(lo, 0) + 1);
-                var row = y * w;
-                for (var x = x0; x < x1; x++) dst[row + x] = (float)(sums[x - x0] / count);
-                if (hi + 1 < h)
-                    for (var x = x0; x < x1; x++) sums[x - x0] += tmp[(hi + 1) * w + x];
-                if (lo >= 0)
-                    for (var x = x0; x < x1; x++) sums[x - x0] -= tmp[lo * w + x];
-            }
-        });
-        return dst;
-    }
 
     AiMaskMap Compute(string path, ModelInfo model)
     {
