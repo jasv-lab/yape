@@ -174,8 +174,16 @@ Keys and views: [ui.md §3](ui.md). What's behind them:
 - **All per-pixel color operations compile into one 3D LUT** (`Develop/ColorLut.cs`, 33^3, tetrahedral; exact
   for the identity, so an untouched photo comes out as it went in): white balance and exposure as gains in
   linear light; the tone sliders as a curve on luminance in the encoded (perceptual) domain, put back onto RGB
-  as a ratio so hue is kept; vibrance / saturation on OKLab chroma; out-of-gamut colors pulled toward their own
-  gray instead of clipped per channel (a boosted blue sky stays blue, doesn't go cyan). Building it: 2-10 ms.
+  as a ratio so hue is kept; vibrance / saturation on OKLab chroma; then the **highlight rolloff / gamut
+  mapping**: an out-of-range color slides along a straight line in OKLab lightness–chroma at constant hue toward
+  a gray anchor until it fits, instead of being clipped per channel (a boosted blue sky stays blue, doesn't go
+  cyan). The anchor is the color's own clamped lightness for a near-gray (blown highlights go cleanly white;
+  grays map bit-for-bit as plain clipping) and moves toward mid-gray as chroma grows (`c / (c + 0.05)`), so a
+  vivid color pushed past white trades lightness for chroma: a hi-vis orange (255,110,20) at +3 EV comes out
+  (255,168,129), same OKLab hue, brighter, still orange. *Why it changed (Nov 27):* the first version pulled
+  toward the luminance gray in linear RGB. That keeps luminance, which at Y ≥ 1 can only be white, and its path
+  bends the perceived hue: the orange went salmon pink by +1 EV (OKLab hue 45° → 33°) and white by +2. Building
+  the LUT: 2-10 ms (the rolloff bisects only the out-of-range nodes).
 - **Then, in C#, row-parallel**: the vignette folded into the LUT pass; clarity and sharpening as one
   luminance pass (`Develop/Detail.cs`: clarity = difference from a wide blur computed at reduced resolution,
   weighted to the midtones; sharpening = unsharp mask with a soft threshold); grain last (hashed value noise on

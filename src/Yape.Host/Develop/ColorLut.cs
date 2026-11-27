@@ -10,7 +10,8 @@ namespace Yape.Host.Develop;
 ///
 /// Inside, the math runs in linear light (exposure and white balance are multiplications there), the tone
 /// curve on luminance in the perceptual (sRGB-encoded) domain so its sliders feel even, scaled back onto
-/// RGB to keep hue, and color in OKLab, where changing chroma doesn't shift hue.
+/// RGB to keep hue, and color in OKLab, where changing chroma doesn't shift hue. Bringing what's left out of
+/// range back into sRGB (the highlight rolloff) happens in OKLab too, at constant hue.
 /// </summary>
 public sealed class ColorLut
 {
@@ -121,21 +122,7 @@ public sealed class ColorLut
 
         if (p.Saturation != 0 || p.Vibrance != 0) Chroma(p, ref r, ref g, ref b);
 
-        // Into the sRGB gamut without shifting hue or brightness: pull an out-of-range color toward its own
-        // gray (luminance) just far enough — rather than clipping each channel, which turns a blown blue
-        // sky cyan.
-        y2 = Math.Clamp(WR * r + WG * g + WB * b, 0, 1);
-        var hi = Math.Max(r, Math.Max(g, b));
-        var lo = Math.Min(r, Math.Min(g, b));
-        var t = 1.0;
-        if (hi > 1) t = Math.Min(t, (1 - y2) / (hi - y2 + 1e-12));
-        if (lo < 0) t = Math.Min(t, y2 / (y2 - lo + 1e-12));
-        if (t < 1)
-        {
-            r = y2 + (r - y2) * t;
-            g = y2 + (g - y2) * t;
-            b = y2 + (b - y2) * t;
-        }
+        IntoGamut(ref r, ref g, ref b);
 
         o[0] = Encode(Math.Clamp(r, 0, 1));
         o[1] = Encode(Math.Clamp(g, 0, 1));
@@ -176,24 +163,73 @@ public sealed class ColorLut
     /// <summary>Saturation scales chroma evenly; vibrance mostly the muted colors, leaving saturated ones be.</summary>
     static void Chroma(Params p, ref double r, ref double g, ref double b)
     {
-        // linear sRGB → OKLab (Björn Ottosson)
-        var l = Math.Cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
-        var m = Math.Cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
-        var s = Math.Cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
-        var L = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s;
-        var A = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s;
-        var B = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
-
+        ToOkLab(r, g, b, out var L, out var A, out var B);
         var c = Math.Sqrt(A * A + B * B);
         var f = 1 + p.Saturation;
         if (p.Vibrance != 0) f *= 1 + p.Vibrance * (1 - Math.Min(c / 0.25, 1));
         f = Math.Max(0, f);
-        A *= f;
-        B *= f;
+        FromOkLab(L, A * f, B * f, out r, out g, out b);
+    }
 
-        l = L + 0.3963377774 * A + 0.2158037573 * B;
-        m = L - 0.1055613458 * A - 0.0638541728 * B;
-        s = L - 0.0894841775 * A - 1.2914855480 * B;
+    /// <summary>Chroma (OKLab) at which a color counts as half saturated for <see cref="IntoGamut"/>'s anchor.</summary>
+    const double AnchorChroma = 0.05;
+
+    /// <summary>
+    /// The highlight rolloff and gamut mapping: brings an out-of-range linear color into sRGB at its own OKLab hue.
+    /// The color slides in a straight line in OKLab's lightness–chroma plane, hue fixed, toward a gray anchor until
+    /// it fits. For a near-gray the anchor is its own (clamped) lightness, so blown highlights go cleanly white and
+    /// a gray maps exactly as plain clipping would. The more saturated the color, the nearer the anchor sits to
+    /// mid-gray, so a vivid color pushed past white gives up lightness and keeps chroma: a hi-vis orange at +3 EV
+    /// stays a bright orange instead of draining through salmon pink to white. (Pulling toward the luminance gray
+    /// in linear RGB, the way this used to work, keeps lightness instead — and at luminance ≥ 1 that is white —
+    /// and its path bends the hue: orange went pink on the way.) The same mapping catches colors a saturation
+    /// boost pushed below zero, so a boosted blue sky stays blue rather than clipping toward cyan.
+    /// </summary>
+    static void IntoGamut(ref double r, ref double g, ref double b)
+    {
+        const double eps = 1e-9;
+        var hi = Math.Max(r, Math.Max(g, b));
+        var lo = Math.Min(r, Math.Min(g, b));
+        if (hi <= 1 + eps && lo >= -eps) return;
+        if (hi - lo <= eps * Math.Max(1, Math.Abs(hi)))
+        {
+            r = g = b = Math.Clamp(hi, 0, 1); // gray: plain clipping, exactly as before
+            return;
+        }
+
+        ToOkLab(r, g, b, out var L, out var A, out var B);
+        var c = Math.Sqrt(A * A + B * B);
+        var lc = Math.Clamp(L, 0, 1);
+        var anchor = lc + (0.5 - lc) * (c / (c + AnchorChroma));
+        // The anchor is a gray inside the gamut, the color isn't: bisect along the line for the boundary.
+        double inside = 0, outside = 1;
+        for (var i = 0; i < 24; i++)
+        {
+            var s = (inside + outside) / 2;
+            FromOkLab(anchor + (L - anchor) * s, A * s, B * s, out var tr, out var tg, out var tb);
+            if (Math.Max(tr, Math.Max(tg, tb)) <= 1 + eps && Math.Min(tr, Math.Min(tg, tb)) >= -eps) inside = s;
+            else outside = s;
+        }
+        FromOkLab(anchor + (L - anchor) * inside, A * inside, B * inside, out r, out g, out b);
+    }
+
+    /// <summary>Linear sRGB → OKLab (Björn Ottosson).</summary>
+    static void ToOkLab(double r, double g, double b, out double L, out double A, out double B)
+    {
+        var l = Math.Cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+        var m = Math.Cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+        var s = Math.Cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+        L = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s;
+        A = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s;
+        B = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
+    }
+
+    /// <summary>OKLab → linear sRGB.</summary>
+    static void FromOkLab(double L, double A, double B, out double r, out double g, out double b)
+    {
+        var l = L + 0.3963377774 * A + 0.2158037573 * B;
+        var m = L - 0.1055613458 * A - 0.0638541728 * B;
+        var s = L - 0.0894841775 * A - 1.2914855480 * B;
         l *= l * l;
         m *= m * m;
         s *= s * s;

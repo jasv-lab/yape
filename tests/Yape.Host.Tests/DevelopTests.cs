@@ -77,6 +77,54 @@ public sealed class DevelopTests : IDisposable
         Assert.InRange(b, 0, 1);
     }
 
+    /// <summary>OKLab lightness, chroma and hue (degrees) of an sRGB-encoded color.</summary>
+    static (double L, double C, double H) OkLch((double R, double G, double B) c)
+    {
+        double r = ColorLut.Decode(c.R), g = ColorLut.Decode(c.G), b = ColorLut.Decode(c.B);
+        var l = Math.Cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+        var m = Math.Cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+        var s = Math.Cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+        var L = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s;
+        var A = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s;
+        var B = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
+        return (L, Math.Sqrt(A * A + B * B), Math.Atan2(B, A) * 180 / Math.PI);
+    }
+
+    [Fact]
+    public void A_saturated_orange_pushed_past_white_keeps_its_hue_while_it_brightens()
+    {
+        // A hi-vis jacket. Pulled toward its luminance gray it went salmon pink by +1 EV and white by +2.
+        double er = 1, eg = 110 / 255.0, eb = 20 / 255.0;
+        var start = OkLch(Through(new Recipe(), er, eg, eb));
+        var lastL = start.L;
+        for (var ev = 0.5; ev <= 3; ev += 0.5)
+        {
+            var c = OkLch(Through(new Recipe { Exposure = ev }, er, eg, eb));
+            Assert.InRange(c.H - start.H, -3, 3);
+            Assert.True(c.L > lastL, $"+{ev} EV: L {c.L} not above {lastL}");
+            Assert.True(c.C > 0.5 * start.C, $"+{ev} EV: chroma {c.C} of {start.C} — drained toward white");
+            lastL = c.L;
+        }
+    }
+
+    [Fact]
+    public void Grays_pushed_past_white_still_clip_cleanly_to_white()
+    {
+        // (Not right at the knee: the 33-node LUT rounds the corner of the clip there, as it always has.)
+        foreach (var lin in new[] { 0.02, 0.05, 0.1, 0.16, 0.2, 0.5, 0.9 })
+        {
+            var gray = ColorLut.Encode(lin);
+            var (r, g, b) = Through(new Recipe { Exposure = 3 }, gray, gray, gray);
+            Assert.Equal(r, g);
+            Assert.Equal(g, b);
+            if (lin * 8 >= 1) Assert.Equal(1.0, r);
+            else Assert.InRange(ColorLut.Decode(r), lin * 8 * 0.98, lin * 8 * 1.02);
+        }
+        // A near-white with a trace of warmth goes (practically) white too, not to a tinted gray.
+        var warm = Through(new Recipe { Exposure = 2 }, 250 / 255.0, 245 / 255.0, 240 / 255.0);
+        Assert.True(warm.B > 0.98 && warm.R > 0.99, $"{warm}");
+    }
+
     [Fact]
     public void Highlight_recovery_brings_back_what_exposure_blew_out()
     {
