@@ -67,11 +67,31 @@ public sealed class ModelStore(Events events, ILogger<ModelStore> log)
 
     public static ModelInfo? Get(string id) => All.FirstOrDefault(m => m.Id == id);
 
+    /// <summary>This instance's models: where downloads go, and the first place looked.</summary>
     public static string Folder { get; } = Path.Combine(Path.GetDirectoryName(AppPaths.CacheDir)!, "models");
 
-    public static string PathOf(ModelInfo m) => Path.Combine(Folder, m.File);
+    /// <summary>
+    /// A test instance (YAPE_DATA_DIR) also reads the real app's models, so it doesn't download 340 MB again —
+    /// read-only: nothing is ever written there from a test instance.
+    /// </summary>
+    public static string? FallbackFolder { get; } =
+        AppPaths.IsOverridden ? Path.Combine(AppPaths.DefaultLocalDir, "models") : null;
+
+    /// <summary>Where the model is read from: this instance's copy if it has one, else the fallback's.</summary>
+    public static string PathOf(ModelInfo m) => Locate(m, Folder, FallbackFolder);
+
+    /// <summary>This instance's own path for the model — the only place it's written (download, markers).</summary>
+    public static string OwnPathOf(ModelInfo m) => Path.Combine(Folder, m.File);
 
     public static bool IsReady(ModelInfo m) => File.Exists(PathOf(m));
+
+    public static string Locate(ModelInfo m, string folder, string? fallback)
+    {
+        var own = Path.Combine(folder, m.File);
+        if (File.Exists(own) || fallback is null) return own;
+        var shared = Path.Combine(fallback, m.File);
+        return File.Exists(shared) ? shared : own;
+    }
 
     static readonly HttpClient Http = new() { Timeout = Timeout.InfiniteTimeSpan };
     readonly ConcurrentDictionary<string, (Task Task, long Done)> _downloads = new();
@@ -91,7 +111,7 @@ public sealed class ModelStore(Events events, ILogger<ModelStore> log)
     async Task Download(ModelInfo m)
     {
         Directory.CreateDirectory(Folder);
-        var part = PathOf(m) + ".part";
+        var part = OwnPathOf(m) + ".part";
         try
         {
             log.LogInformation("Downloading model {Model} ({Size} bytes) from {Url}", m.Id, m.Size, m.Url);
@@ -121,7 +141,7 @@ public sealed class ModelStore(Events events, ILogger<ModelStore> log)
             var hash = Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant();
             if (done != m.Size || hash != m.Sha256)
                 throw new InvalidOperationException($"The download of {m.Name} didn't match (size {done}, SHA-256 {hash[..12]}…); not used.");
-            File.Move(part, PathOf(m), overwrite: true);
+            File.Move(part, OwnPathOf(m), overwrite: true);
             log.LogInformation("Model {Model} ready", m.Id);
             events.Publish(new { type = "model", id = m.Id, name = m.Name, done, total = m.Size, ready = true });
         }

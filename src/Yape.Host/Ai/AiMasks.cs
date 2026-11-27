@@ -77,7 +77,11 @@ public sealed class AiMasks(ILogger<AiMasks> log, string? cacheDir = null)
         return true;
     });
 
-    static string CpuOnlyMarker(ModelInfo m) => ModelStore.PathOf(m) + ".cpu-only";
+    /// <summary>Written next to this instance's own copy only; a fallback copy's marker (the real app's) is read too.</summary>
+    static string CpuOnlyMarker(ModelInfo m) => ModelStore.OwnPathOf(m) + ".cpu-only";
+
+    static bool IsCpuOnly(ModelInfo m) =>
+        File.Exists(CpuOnlyMarker(m)) || File.Exists(ModelStore.PathOf(m) + ".cpu-only");
 
     /// <summary>
     /// The model's session, made once: on the GPU through DirectML where yape ships with it (Windows: any DirectX 12
@@ -93,7 +97,7 @@ public sealed class AiMasks(ILogger<AiMasks> log, string? cacheDir = null)
             var path = ModelStore.PathOf(model);
             var tryGpu = (model.Gpu || Environment.GetEnvironmentVariable("YAPE_AI_GPU") == "1")
                          && Environment.GetEnvironmentVariable("YAPE_AI_CPU") != "1"
-                         && !File.Exists(CpuOnlyMarker(model));
+                         && !IsCpuOnly(model);
             if (tryGpu)
             {
                 var gpu = new Microsoft.ML.OnnxRuntime.SessionOptions
@@ -372,7 +376,12 @@ public sealed class AiMasks(ILogger<AiMasks> log, string? cacheDir = null)
             {
                 // A GPU that can't (driver, memory): this model goes on the CPU from now on.
                 log.LogWarning(e, "{Model} failed on DirectML; using the CPU", model.Id);
-                try { File.WriteAllText(CpuOnlyMarker(model), $"{DateTime.UtcNow:O} {e.Message}"); } catch (IOException) { }
+                try
+                {
+                    Directory.CreateDirectory(ModelStore.Folder);
+                    File.WriteAllText(CpuOnlyMarker(model), $"{DateTime.UtcNow:O} {e.Message}");
+                }
+                catch (IOException) { }
                 _sessions.TryRemove(model.Id, out var old);
                 if (old is { IsValueCreated: true }) old.Value.Session.Dispose();
                 (session, provider) = Session(model);

@@ -51,7 +51,7 @@ Without a window (debug in any browser): `YAPE_HEADLESS=1 dotnet run --project s
 | `YAPE_HEADLESS=1` | No window; serve on a fixed port and print the URL |
 | `YAPE_DEV_URL` | Window loads this URL (ng serve) instead of the built UI |
 | `YAPE_PORT` | Fixed backend port (default: random, or 5189 in headless/dev mode — yadbc uses 5179) |
-| `YAPE_DATA_DIR` | Where settings and the catalog live (default `%APPDATA%\yape`; caches in `%LOCALAPPDATA%\yape\cache`) |
+| `YAPE_DATA_DIR` | Where settings and the catalog live (default `%APPDATA%\yape`; caches in `%LOCALAPPDATA%\yape\cache`). AI models are read from `<dir>\models`, falling back (read-only) to `%LOCALAPPDATA%\yape\models`; downloads go to `<dir>\models` |
 | `YAPE_UPDATE_SOURCE` | A folder or URL with a Velopack feed instead of GitHub releases, for testing updates |
 
 Sample photos: `python dev/make-samples.py 240` writes synthetic landscapes with real EXIF (bursts, portrait
