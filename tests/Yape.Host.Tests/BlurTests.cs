@@ -113,6 +113,60 @@ public sealed class BlurTests
         Assert.Null(new Recipe { BlurRange = 15 }.Clamped().BlurRange);         // the default isn't stored
     }
 
+    static ushort Enc(double linear) => (ushort)Math.Round(ColorLut.Encode(linear) * 65535);
+    static double Lin(ushort v) => ColorLut.Decode(v / 65535.0);
+
+    /// <summary>A dark near (left) half, and a far (right) half in linear light as `far` says.</summary>
+    static Pixels Field(Func<int, int, double> far)
+    {
+        var data = new ushort[W * H * 3];
+        for (var y = 0; y < H; y++)
+            for (var x = 0; x < W; x++)
+            {
+                var v = x < W / 2 ? Enc(0.05) : Enc(far(x, y));
+                for (var c = 0; c < 3; c++) data[(y * W + x) * 3 + c] = v;
+            }
+        return new Pixels(data, W, H);
+    }
+
+    static double LinearSum(Pixels p, int x0, int x1, int y0, int y1)
+    {
+        double s = 0;
+        for (var y = y0; y < y1; y++)
+            for (var x = x0; x < x1; x++) s += Lin(p.Data[(y * W + x) * 3 + 1]);
+        return s;
+    }
+
+    [Fact]
+    public void A_bright_area_isnt_lifted_into_clipped_white()
+    {
+        // Snow: the far half bright all over (0.85–0.95 linear, a fine texture). Lifting highlights there blew it out
+        // to clipped white; it's lit, not a light, so it blurs to what it was on average.
+        var before = Field((x, y) => (x / 2 + y / 2) % 2 == 0 ? 0.95 : 0.85);
+        var p = Field((x, y) => (x / 2 + y / 2) % 2 == 0 ? 0.95 : 0.85);
+        LensBlur.Apply(p, new Recipe { Blur = 100 }.Clamped(), Depth, null);
+
+        var (b, a) = (LinearSum(before, 260, 390, 20, H - 20), LinearSum(p, 260, 390, 20, H - 20));
+        Assert.True(Math.Abs(a / b - 1) < 0.02, $"{a / b:F3}× the light");
+        for (var y = 20; y < H - 20; y++)
+            for (var x = 260; x < 390; x++)
+                Assert.True(p.Data[(y * W + x) * 3 + 1] < 65000, $"clipped at {x},{y}");
+    }
+
+    [Fact]
+    public void A_small_light_still_opens_into_a_brighter_disc()
+    {
+        // A 3 px light on a dark far side: it stands out, so it's lifted — the blur spreads more light than it had.
+        static double Far(int x, int y) => x is >= 300 and < 303 && y is >= 100 and < 103 ? 1.0 : 0.02;
+        var before = Field(Far);
+        var p = Field(Far);
+        LensBlur.Apply(p, new Recipe { Blur = 100 }.Clamped(), Depth, null);
+
+        var bg = 0.02 * 50 * 50;
+        var (b, a) = (LinearSum(before, 276, 326, 76, 126) - bg, LinearSum(p, 276, 326, 76, 126) - bg);
+        Assert.True(a > b * 2.5, $"{a:F2} vs {b:F2}");
+    }
+
     [Fact]
     public void A_small_subject_depth_puts_behind_its_perch_still_gets_the_perch_in_focus()
     {

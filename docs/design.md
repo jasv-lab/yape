@@ -298,7 +298,9 @@ The plan, of which the rest is still to come:
   each at a resolution where its disc is ≤ 6 px (so an export's 120 px blur costs what a preview's 25 px does),
   blended per pixel by its CoC; each layer averages only pixels at least that blurry (normalized convolution),
   so a sharp subject doesn't smear into the blur beside it. Linear light, highlights lifted ×4 before blurring
-  so lights open into discs; in-focus pixels stay bit for bit. ~50–90 ms on a 1024 px preview.
+  so lights open into discs — only those standing out from their surroundings (the lift fades in from 1.5× to 3× the
+  mean luminance within the largest blur's radius): lifting every highlight blew snow fields to clipped white and
+  smeared their light over the grass in them, on real snow photos. In-focus pixels stay bit for bit. ~50–90 ms on a 1024 px preview.
   Honest limits: it's synthetic — hair, glass and fine edges can halo, and things in front of the focus blur
   without spreading over what's behind them; it works on portraits and clear subjects.
 - **Models:** ONNX Runtime (§11; DirectML on Windows, CPU elsewhere), downloaded on first use into the cache, not

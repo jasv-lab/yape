@@ -61,9 +61,13 @@ public static class LensBlur
             coc[i] = alpha is null ? c : c * (1 - alpha[i]);
         }
 
-        // Linear light; the blurred layers get highlights lifted (a sensor clips them, a lens doesn't).
+        // Linear light; the blurred layers get highlights lifted (a sensor clips them, a lens doesn't) — but only
+        // highlights small next to the blur, a light or a glint well brighter than what's around it: those are what
+        // open into discs. A bright area (snow, an overcast sky) is lit, not a light; lifting it only blows it out,
+        // and smears that light over everything darker in it.
         var lin = new float[n * 3];
         var lifted = new float[n * 3];
+        var lums = new float[n];
         Parallel.For(0, h, y =>
         {
             for (var x = 0; x < w; x++)
@@ -73,9 +77,22 @@ public static class LensBlur
                 lin[i * 3] = r;
                 lin[i * 3 + 1] = g;
                 lin[i * 3 + 2] = b;
-                var lum = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+                lums[i] = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+            }
+        });
+        var (around, af, aw) = LocalMean(lums, w, h, rmax);
+        Parallel.For(0, h, y =>
+        {
+            for (var x = 0; x < w; x++)
+            {
+                var i = y * w + x;
+                var lum = lums[i];
                 var t = Math.Clamp((lum - 0.75f) / 0.25f, 0, 1);
-                var lift = 1 + 3 * t * t;
+                // How much it stands out: none at 1.5× its surroundings, fully from 3×.
+                var q = lum / Math.Max(around[y / af * aw + x / af], 0.01f);
+                var s = Math.Clamp((q - 1.5f) / 1.5f, 0, 1);
+                var lift = 1 + 3 * t * t * s;
+                float r = lin[i * 3], g = lin[i * 3 + 1], b = lin[i * 3 + 2];
                 lifted[i * 3] = r * lift;
                 lifted[i * 3 + 1] = g * lift;
                 lifted[i * 3 + 2] = b * lift;
@@ -104,6 +121,46 @@ public static class LensBlur
                 }
             }
         });
+    }
+
+    /// <summary>
+    /// The mean of `v` within about `radius` of each pixel, coarse: at 1/f resolution (a block of f × f px per value,
+    /// look it up at [y / f * w' + x / f]), so it costs the same whatever the radius.
+    /// </summary>
+    static (float[] Mean, int F, int W) LocalMean(float[] v, int w, int h, float radius)
+    {
+        var f = Math.Max(1, (int)(radius / 4));
+        var (lw, lh) = ((w + f - 1) / f, (h + f - 1) / f);
+        var block = new float[lw * lh];
+        Parallel.For(0, lh, ly =>
+        {
+            for (var lx = 0; lx < lw; lx++)
+            {
+                double s = 0;
+                var c = 0;
+                for (var y = ly * f; y < Math.Min(h, ly * f + f); y++)
+                    for (var x = lx * f; x < Math.Min(w, lx * f + f); x++, c++) s += v[y * w + x];
+                block[ly * lw + lx] = (float)(s / c);
+            }
+        });
+        // A box of ±r blocks, from a summed-area table.
+        var sat = new double[(lw + 1) * (lh + 1)];
+        for (var y = 0; y < lh; y++)
+            for (var x = 0; x < lw; x++)
+                sat[(y + 1) * (lw + 1) + x + 1] = block[y * lw + x] + sat[y * (lw + 1) + x + 1] + sat[(y + 1) * (lw + 1) + x] - sat[y * (lw + 1) + x];
+        var r = Math.Max(1, (int)Math.Round(radius / f));
+        var mean = new float[lw * lh];
+        Parallel.For(0, lh, y =>
+        {
+            int y0 = Math.Max(0, y - r), y1 = Math.Min(lh, y + r + 1);
+            for (var x = 0; x < lw; x++)
+            {
+                int x0 = Math.Max(0, x - r), x1 = Math.Min(lw, x + r + 1);
+                var s = sat[y1 * (lw + 1) + x1] - sat[y0 * (lw + 1) + x1] - sat[y1 * (lw + 1) + x0] + sat[y0 * (lw + 1) + x0];
+                mean[y * lw + x] = (float)(s / ((y1 - y0) * (x1 - x0)));
+            }
+        });
+        return (mean, f, lw);
     }
 
     /// <summary>The depth the lens is focused at.</summary>
