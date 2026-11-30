@@ -179,14 +179,18 @@ out Lightroom's `\` for before/after.
   progress in the status bar); after that, a photo's mask takes a moment once ("Finding the subject…": ~2 s with a GPU,
   10–15 s on a CPU) and is instant afterwards. No handles: picking one flashes its red tint for a moment (the eye keeps it on); Invert
   and the sliders work as for the others. Brush and range masks: next.
-- **Spot heal** (section after Masks): **H** (or *Heal tool*) turns the heal tool on — crosshair cursor; a click on
+- **Heal & clone** (section after Masks): **H** (or *Heal tool*) turns the heal tool on — crosshair cursor; a click on
   the photo heals a spot there at the last size used. The picked spot is ringed in the accent color with a dot on its
   edge (drag to resize; **[** / **]** too, or set the next spot's size with none picked) and a dashed circle joined to
   it: where the patch is copied from (picked automatically; drag it to choose another). Drag a ring to move it,
   **Delete** removes the picked spot, **Esc** puts it down, then leaves the tool. The eye hides the rings (the heals
   stay). **Find specks** proposes the small bright blobs on a dark background (aquarium particles, dust against a
   night sky), ringed in yellow and shown healed; **Sensitivity** looks again; **Add** keeps them (one undo step),
-  **Cancel** drops them. Zoom still works as usual (Space, Ctrl+scroll, drag to pan when zoomed).
+  **Cancel** drops them; **Skip the subject** (on by default) leaves the AI subject alone and says how many it left
+  out. The tool's **Brush** is **Heal** or **Clone** (**C** turns the tool on with Clone): a click makes a spot, a
+  drag paints a stroke over something longer (outlined; clones in blue); a clone copies its source as it is, for
+  texture and edges. The brush's size is drawn at the pointer. Zoom still works (Space, Ctrl+scroll); while the tool
+  is on, a drag paints, so pan with the wheel.
 - **Edited** photos carry a small sliders pill in the grid, and their thumbnails show the edit.
 
 ## 5. Crop

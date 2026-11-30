@@ -11,7 +11,8 @@ public static class DevelopEndpoints
 {
     public sealed record PreviewRequest(Recipe? Recipe, int Size);
     public sealed record RecipesRequest(PhotoRecipe[] Items);
-    public sealed record HealRequest(Recipe? Recipe, HealSpot[]? Spots, double Sensitivity = 50);
+    /// <summary>SkipSubject: "Find specks" leaves the AI subject alone (when its model is there).</summary>
+    public sealed record HealRequest(Recipe? Recipe, HealSpot[]? Spots, double Sensitivity = 50, bool SkipSubject = true);
 
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -73,15 +74,21 @@ public static class DevelopEndpoints
             return Results.Ok(new { spots = await Task.Run(() => Heal.Resolve(px, recipe, spots, recipe.Heal)) });
         });
 
-        // …and specks found in what the crop keeps, proposed (not saved: the UI adds them when they're accepted).
+        // …and specks found in what the crop keeps, proposed (not saved: the UI adds them when they're accepted) —
+        // off the subject unless asked otherwise. Without the subject model there's no mask and nothing is skipped.
         app.MapPost("/api/develop/{id:long}/heal/detect", async (long id, HealRequest req, LibraryStore library, Proxies proxies,
-            CancellationToken ct) =>
+            Ai.AiMasks aiMasks, CancellationToken ct) =>
         {
             if (library.File(id) is not { } file) return Results.NotFound();
             Foreground.Touch();
             var recipe = (req.Recipe ?? Recipe.Neutral).Clamped();
             var px = await proxies.GetAsync(file.Path, file.Fingerprint, Proxies.Size, recipe);
-            return Results.Ok(new { spots = await Task.Run(() => Heal.Propose(px, recipe, req.Sensitivity), ct) });
+            var found = await Task.Run(() =>
+            {
+                var subject = req.SkipSubject ? aiMasks.Get(file.Path, file.Fingerprint, Mask.Subject) : null;
+                return (Proposal: Heal.Propose(px, recipe, req.Sensitivity, subject is null ? null : subject.Sample), Masked: subject is not null);
+            }, ct);
+            return Results.Ok(new { spots = found.Proposal.Spots, onSubject = found.Proposal.OnSubject, subjectMasked = found.Masked });
         });
 
         app.MapPost("/api/develop/{id:long}/auto", async (long id, LibraryStore library, Proxies proxies) =>

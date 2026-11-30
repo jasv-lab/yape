@@ -221,10 +221,188 @@ public sealed class HealTests
         Assert.True(Heal.FindSpecks(px, 0).Count <= found.Count);
 
         // Proposals come with sources, and healing them clears the water.
-        var proposals = Heal.Propose(px, Recipe.Neutral, 50);
+        var proposals = Heal.Propose(px, Recipe.Neutral, 50).Spots;
         Assert.All(proposals, p => Assert.True(p.HasSource));
         var clean = Renderer.Apply(px, new Recipe { Heal = proposals }.Clamped(), 1);
         foreach (var (x, y) in specks)
             Assert.True(Disc(clean, x, y, 1.5).Mean < B0 + 4000, $"speck at ({x:0}, {y:0}) left: {Disc(clean, x, y, 1.5).Mean:0}");
+    }
+    /// <summary>A bright bar (a cable, a stray fin edge) from (x0, y) to (x1, y), `half` px either side.</summary>
+    static void Bar(Pixels px, int x0, int x1, int y, int half)
+    {
+        for (var yy = y - half; yy <= y + half; yy++)
+            for (var x = x0; x <= x1; x++)
+            {
+                var i = (yy * px.Width + x) * 3;
+                for (var c = 0; c < 3; c++) px.Data[i + c] = 52000;
+            }
+    }
+
+    static HealSpot StrokeAt(Pixels px, (double X, double Y)[] pts, double r, string? mode = null)
+    {
+        double U(double x) => (x + 0.5) / px.Width;
+        double V(double y) => (y + 0.5) / px.Height;
+        return new HealSpot
+        {
+            X = U(pts[0].X), Y = V(pts[0].Y), R = r / Math.Max(px.Width, px.Height), Mode = mode,
+            Path = [.. pts.Skip(1).SelectMany(p => new[] { U(p.X), V(p.Y) })],
+        };
+    }
+
+    [Fact]
+    public void Strokes_and_clones_round_trip_and_are_clamped()
+    {
+        var stroke = new HealSpot { X = 0.2, Y = 0.3, R = 0.01, Mode = "clone", Path = [0.25, 0.3, 0.3, 0.32] };
+        var recipe = new Recipe { Heal = [stroke, new HealSpot { X = 0.5, Y = 0.5, R = 0.004 }] }.Clamped();
+        var back = Recipe.FromJson(recipe.ToJson())!;
+        Assert.Equal(recipe, back);
+        Assert.True(back.Heal![0].IsClone && back.Heal[0].IsStroke);
+        Assert.Equal([0.25, 0.3, 0.3, 0.32], back.Heal[0].Path!);
+        // A plain spot writes neither (old readers and old recipes look the same).
+        var plainJson = new Recipe { Heal = [new HealSpot { X = 0.5, Y = 0.5, R = 0.004 }] }.Clamped().ToJson();
+        Assert.DoesNotContain("mode", plainJson);
+        Assert.DoesNotContain("path", plainJson);
+        Assert.Contains("\"mode\":\"clone\"", recipe.ToJson());
+
+        // Unknown modes are a heal; points inside the photo, repeats dropped, at most MaxPath; an odd tail ignored.
+        var odd = new HealSpot { X = 0.5, Y = 0.5, R = 0.01, Mode = "smudge", Path = [0.5, 0.5, 2, -1, 0.7] }.Clamped();
+        Assert.Null(odd.Mode);
+        Assert.Equal([1.0, 0.0], odd.Path!);
+        var many = new HealSpot { X = 0, Y = 0, R = 0.01, Path = [.. Enumerable.Range(1, 1000).SelectMany(i => new[] { i / 1000.0, 0.5 })] }.Clamped();
+        Assert.Equal(HealSpot.MaxPath * 2, many.Path!.Length);
+        Assert.Null(new HealSpot { X = 0.5, Y = 0.5, R = 0.01, Path = [0.5, 0.5] }.Clamped().Path);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("clone")]
+    public void A_stroke_removes_a_bar_on_water_and_leaves_the_rest(string? mode)
+    {
+        var px = Water(320, 200, seed: 21);
+        Bar(px, 80, 240, 100, 2);
+        var before = (ushort[])px.Data.Clone();
+        var spot = StrokeAt(px, [(80, 100), (160, 100), (240, 100)], 7, mode);
+
+        var healed = Renderer.Apply(px, new Recipe { Heal = [spot] }.Clamped(), 1);
+
+        foreach (var x in new[] { 85, 120, 160, 200, 235 })
+        {
+            var (mean, std) = Disc(healed, x, 100, 3);
+            Assert.InRange(mean, B0 - 3 * Sigma / 2, B0 + 3 * Sigma / 2);
+            Assert.InRange(std, Sigma * 0.3, Sigma * 1.8);
+        }
+        // Far from the stroke, nothing changed.
+        for (var y = 0; y < 200; y++)
+            for (var x = 0; x < 320; x++)
+                if (y < 100 - 12 || y > 100 + 12 || x < 80 - 12 || x > 240 + 12)
+                    Assert.Equal(before[(y * 320 + x) * 3 + 2], healed.Data[(y * 320 + x) * 3 + 2]);
+    }
+
+    [Fact]
+    public void A_healed_stroke_follows_the_background_where_it_changes_along_the_stroke()
+    {
+        // Water getting much brighter left to right, and a bar across it: one shift for the whole stroke would
+        // leave one end too dark and the other too bright; the membrane follows.
+        var px = Water(320, 200, seed: 4);
+        for (var y = 0; y < 200; y++)
+            for (var x = 0; x < 320; x++)
+            {
+                var i = (y * 320 + x) * 3 + 2;
+                px.Data[i] = (ushort)Math.Clamp(px.Data[i] + x * 60, 0, 65535);
+            }
+        Bar(px, 40, 280, 100, 2);
+        // The source straight above, so the test doesn't depend on what the picker likes.
+        var spot = StrokeAt(px, [(40, 100), (280, 100)], 7) with { Dx = 0, Dy = -30.0 / 320 };
+
+        var healed = Renderer.Apply(px, new Recipe { Heal = [spot] }.Clamped(), 1);
+
+        foreach (var x in new[] { 60, 160, 260 })
+        {
+            var expected = B0 + x * 60;
+            Assert.InRange(Disc(healed, x, 100, 3).Mean, expected - 1200, expected + 1200);
+        }
+    }
+
+    [Fact]
+    public void A_clone_copies_its_source_as_it_is()
+    {
+        var px = Water(240, 160, seed: 8);
+        Bar(px, 100, 140, 80, 2);
+        var spot = StrokeAt(px, [(100, 80), (140, 80)], 6, "clone") with { Dx = 0, Dy = 40.0 / 240 };
+
+        var cloned = Renderer.Apply(px, new Recipe { Heal = [spot] }.Clamped(), 1);
+
+        // Inside the firm core: the source's pixels exactly, noise and all.
+        for (var x = 100; x <= 140; x++)
+            for (var y = 78; y <= 82; y++)
+                for (var c = 0; c < 3; c++)
+                    Assert.Equal(px.Data[((y + 40) * 240 + x) * 3 + c], cloned.Data[(y * 240 + x) * 3 + c]);
+    }
+
+    [Fact]
+    public void A_stroke_stays_on_its_bar_through_a_turn_and_a_crop()
+    {
+        var px = Water(400, 200, seed: 13);
+        Bar(px, 220, 340, 60, 2);
+        var spot = StrokeAt(px, [(220, 60), (340, 60)], 7);
+        var geometry = new Recipe { Rotate = 1, Angle = 6, Crop = new CropRect(0.05, 0.05, 0.9, 0.9) };
+        var plain = Renderer.Apply(px, geometry.Clamped(), 1);
+        var healed = Renderer.Apply(px, (geometry with { Heal = [spot] }).Clamped(), 1);
+        var bright = 0;
+        for (var y = 0; y < healed.Height; y++)
+            for (var x = 0; x < healed.Width; x++)
+                if (Red(plain, x, y) > R0 + 30000)
+                {
+                    bright++;
+                    Assert.True(Red(healed, x, y) < R0 + 6000, $"bar left at ({x}, {y}): {Red(healed, x, y)}");
+                }
+        Assert.True(bright > 200, $"the bar should be in the frame ({bright} px)");
+    }
+
+    [Fact]
+    public void Finding_specks_leaves_out_those_on_the_subject()
+    {
+        var px = Water(480, 320, seed: 17);
+        var rnd = new Random(2);
+        for (var k = 0; k < 30; k++) Speck(px, 20 + rnd.NextDouble() * 440, 20 + rnd.NextDouble() * 280, 2);
+
+        var all = Heal.Propose(px, Recipe.Neutral, 50);
+        // The "subject": the left third of the photo.
+        var off = Heal.Propose(px, Recipe.Neutral, 50, (u, v) => u < 1 / 3.0 ? 1f : 0f);
+
+        Assert.Equal(0, all.OnSubject);
+        Assert.True(off.OnSubject > 0);
+        Assert.Equal(all.Spots.Length, off.Spots.Length + off.OnSubject);
+        Assert.DoesNotContain(off.Spots, s => s.X < 1 / 3.0);
+    }
+    [Theory]
+    [InlineData(null)]
+    [InlineData("clone")]
+    public void A_stroke_from_the_photos_edge_takes_its_source_beside_it_not_from_far_away(string? mode)
+    {
+        // A tube hanging in from the top edge over water, and something bright below: the only sources below are
+        // far off and wrong; beside the tube, at the edge too, is water.
+        var px = Water(400, 240, seed: 31);
+        for (var y = 0; y < 70; y++)
+            for (var x = 196; x <= 204; x++)
+            {
+                var i = (y * 400 + x) * 3;
+                for (var c = 0; c < 3; c++) px.Data[i + c] = 40000;
+            }
+        for (var y = 120; y < 240; y++)
+            for (var x = 0; x < 400; x++)
+            {
+                var i = (y * 400 + x) * 3;
+                px.Data[i] = 50000;
+                px.Data[i + 1] = (ushort)(20000 + (x * 37 % 11) * 2000);
+            }
+        var spot = StrokeAt(px, [(200, 0), (200, 35), (200, 70)], 9, mode);
+
+        var source = Heal.Resolve(px, Recipe.Neutral, [spot.Clamped()])[0];
+        var healed = Renderer.Apply(px, new Recipe { Heal = [source] }.Clamped(), 1);
+
+        Assert.True(Math.Abs(source.Dy!.Value) * 400 < 40, $"source {source.Dx! * 400:0}, {source.Dy * 400:0} px");
+        foreach (var y in new[] { 4, 35, 66 })
+            Assert.InRange(Disc(healed, 200, y, 3).Mean, B0 - 3 * Sigma / 2, B0 + 3 * Sigma / 2);
     }
 }

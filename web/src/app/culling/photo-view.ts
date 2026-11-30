@@ -21,7 +21,7 @@ import { Develop } from '../develop/develop'
 import { CropOverlay } from '../develop/crop-overlay'
 import { MaskOverlay } from '../develop/mask-overlay'
 import { HealOverlay } from '../develop/heal-overlay'
-import { HealFrame, outputSize } from '../develop/develop'
+import { HealFrame, MAX_PATH, outputSize } from '../develop/develop'
 import { EditPanel } from '../develop/edit-panel'
 import { MarksBadges } from './marks-badges'
 
@@ -80,6 +80,8 @@ const MAX_ZOOM = 8
           [class.zoomed]="zoomed()"
           [class.picking]="develop.pickingFocus() || (develop.healMode() && develop.photoId() === p.id)"
           (mousedown)="onDown($event)"
+          (mousemove)="onHover($event)"
+          (mouseleave)="healCursor.set(null)"
           (click)="onStageClick($event)"
           (wheel)="onWheel($event)"
         >
@@ -106,7 +108,7 @@ const MAX_ZOOM = 8
               <y-mask-overlay [w]="b.w" [h]="b.h" />
             }
             @if (healShown() && develop.photoId() === p.id && !before() && !develop.cropDraft()) {
-              <y-heal-overlay [w]="b.w" [h]="b.h" />
+              <y-heal-overlay [w]="b.w" [h]="b.h" [draft]="healDraft()" [cursor]="healCursor()" />
             }
           </div>
           @if (before()) {
@@ -300,6 +302,10 @@ export class PhotoView {
     if (this.ui.state().editPanel && preview?.photoId === p.id) return preview.url
     return this.library.thumbUrl(p, 1600)
   }
+
+  /** The heal tool's stroke being painted (box px), and where the pointer is over the photo while healing. */
+  protected readonly healDraft = signal<{ x: number; y: number }[] | null>(null)
+  protected readonly healCursor = signal<{ x: number; y: number } | null>(null)
 
   /** Heal spots drawn over the photo: while healing or deciding on found specks, unless hidden. */
   protected readonly healShown = computed(
@@ -690,9 +696,74 @@ export class PhotoView {
     this.offset.update((o) => this.clamp(o.x - px, o.y - py, z))
   }
 
+  /** The pointer over the photo box (box px), or null outside it. */
+  private boxPoint(e: MouseEvent, inside = true) {
+    const rect = this.stage()!.nativeElement.getBoundingClientRect()
+    const b = this.box()
+    const x = e.clientX - rect.left - b.x
+    const y = e.clientY - rect.top - b.y
+    if (inside && (x < 0 || y < 0 || x > b.w || y > b.h)) return null
+    return { x, y }
+  }
+
+  private healing() {
+    return this.develop.healMode() && this.develop.photoId() === this.photo()?.id && !this.develop.cropDraft()
+  }
+
+  protected onHover(e: MouseEvent) {
+    if (this.healing()) this.healCursor.set(this.boxPoint(e))
+    else if (this.healCursor()) this.healCursor.set(null)
+  }
+
+  /**
+   * The heal tool: a click heals (or clones) a spot there, a drag paints a stroke — points kept about half a brush
+   * radius apart, in the photo as shot whatever the turns and crop. (Panning while healing: the wheel.)
+   */
+  private paint(e: MouseEvent) {
+    const start = this.boxPoint(e)
+    if (!start) return
+    e.preventDefault()
+    const b = this.box()
+    const frame = new HealFrame(this.develop.recipe(), b.w, b.h)
+    const step = Math.max(2, this.develop.spotSize() * frame.scale * 0.4)
+    const pts = [start]
+    const move = (m: MouseEvent) => {
+      const q = this.boxPoint(m, false)!
+      this.healCursor.set(q)
+      const last = pts[pts.length - 1]
+      if (Math.hypot(q.x - last.x, q.y - last.y) < step || pts.length > MAX_PATH) return
+      pts.push(q)
+      this.healDraft.set([...pts])
+    }
+    const up = () => {
+      window.removeEventListener('mousemove', move)
+      window.removeEventListener('mouseup', up)
+      this.healDraft.set(null)
+      // The click that follows this mouseup is ours, not a zoom.
+      this.paintedAt = Date.now()
+      const uv = pts.map((p) => frame.fromBox(p.x, p.y))
+      const [first, ...rest] = uv
+      if (first.u < 0 || first.v < 0 || first.u > 1 || first.v > 1) return
+      const clamp = (v: number) => Math.min(1, Math.max(0, v))
+      this.develop.addSpot(
+        first.u,
+        first.v,
+        rest.length ? rest.flatMap((p) => [clamp(p.u), clamp(p.v)]) : undefined,
+      )
+    }
+    window.addEventListener('mousemove', move)
+    window.addEventListener('mouseup', up)
+  }
+
+  private paintedAt = 0
+
   protected onDown(e: MouseEvent) {
     if (e.button !== 0 || this.develop.cropDraft()) return
     this.host.nativeElement.focus({ preventScroll: true })
+    if (this.healing()) {
+      this.paint(e)
+      return
+    }
     const z = this.zoom()
     if (z === null) return
     this.animate.set(false)
@@ -727,17 +798,8 @@ export class PhotoView {
       this.develop.setFocus({ x: c.x + fx * c.w, y: c.y + fy * c.h })
       return
     }
-    // The heal tool: the click is a speck to heal (in the photo as shot, whatever the turns and crop).
-    if (this.develop.healMode()) {
-      const b = this.box()
-      const x = e.clientX - rect.left - b.x
-      const y = e.clientY - rect.top - b.y
-      if (x < 0 || y < 0 || x > b.w || y > b.h) return
-      const { u, v } = new HealFrame(this.develop.recipe(), b.w, b.h).fromBox(x, y)
-      if (u < 0 || v < 0 || u > 1 || v > 1) return
-      this.develop.addSpot(u, v)
-      return
-    }
+    // The heal tool painted on mousedown / mouseup (onDown); its click isn't a zoom.
+    if (this.develop.healMode() || Date.now() - this.paintedAt < 400) return
     this.toggleZoom({ x: e.clientX - rect.left, y: e.clientY - rect.top })
   }
 }

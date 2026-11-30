@@ -46,6 +46,18 @@ import { Slider } from './slider'
     .mask-row.on {
       background: color-mix(in srgb, var(--accent) 16%, transparent);
     }
+    .seg {
+      height: 24px;
+      padding: 0 10px;
+      border-radius: 12px;
+      border: 1px solid var(--border-strong);
+      color: var(--fg-muted);
+    }
+    .seg.on {
+      border-color: var(--accent);
+      background: color-mix(in srgb, var(--accent) 16%, transparent);
+      color: var(--fg);
+    }
   `,
   host: { class: 'flex w-[300px] shrink-0 flex-col overflow-y-auto border-l border-line bg-bg pb-4' },
   template: `
@@ -274,7 +286,7 @@ import { Slider } from './slider'
             [size]="13"
             class="text-faint"
           />
-          Spot heal
+          Heal &amp; clone
           @if (develop.spots().length) {
             <span class="font-normal text-faint tabular-nums">{{ develop.spots().length }}</span>
           }
@@ -318,7 +330,46 @@ import { Slider } from './slider'
               <y-icon name="search" [size]="14" />Find specks
             </button>
           </div>
+          @if (develop.healMode()) {
+            <div class="flex items-center gap-2 px-3 py-1 text-[12px]">
+              <span class="text-muted">Brush</span>
+              <div class="flex gap-1">
+                <button
+                  class="seg"
+                  [class.on]="develop.brush() === 'heal'"
+                  [title]="
+                    'Heal: the patch is matched to its new surroundings · ' + commands.tooltip('develop.heal')
+                  "
+                  (click)="develop.brush.set('heal')"
+                >
+                  Heal
+                </button>
+                <button
+                  class="seg"
+                  [class.on]="develop.brush() === 'clone'"
+                  [title]="
+                    'Clone: the source copied as it is, for texture and edges · ' +
+                    commands.tooltip('develop.clone')
+                  "
+                  (click)="develop.brush.set('clone')"
+                >
+                  Clone
+                </button>
+              </div>
+            </div>
+          }
           @if (develop.proposals(); as found) {
+            <label class="flex items-center gap-2 px-3 py-1 text-[12px] text-muted">
+              <input
+                type="checkbox"
+                [checked]="develop.skipSubject()"
+                (change)="develop.setSkipSubject($any($event.target).checked)"
+              />
+              Skip the subject
+              @if (develop.onSubject(); as n) {
+                <span class="text-faint tabular-nums">({{ n }} left out)</span>
+              }
+            </label>
             <y-slider
               [def]="sensitivity"
               [value]="develop.sensitivity()"
@@ -362,13 +413,14 @@ import { Slider } from './slider'
           }
           @if (develop.healMode()) {
             <p class="px-3 pt-1.5 text-[11.5px] leading-relaxed text-faint">
-              Click a speck to heal it. Drag a ring to move it, its dot to resize ([ and ] too), the dashed
-              circle to copy from elsewhere. Delete removes the picked spot; Esc when done.
+              Click a speck to heal it, or drag to paint over something longer. Clone copies the source as it
+              is (C), for texture and edges. Drag a ring to move it, its dot to resize ([ and ] too), the
+              dashed one to copy from elsewhere. Delete removes the picked one; Esc when done.
             </p>
           } @else if (!develop.spots().length && develop.proposals() === null) {
             <p class="px-3 pt-1 text-[12px] leading-relaxed text-faint">
-              Remove specks, dust and small flare dots: click them with the heal tool (H), or let it find the
-              bright ones on a dark background.
+              Remove specks, dust and flare dots: click them with the heal tool (H), paint over bigger things,
+              clone texture (C), or let it find the bright specks on a dark background.
             </p>
           }
         </div>

@@ -316,7 +316,8 @@ The plan, of which the rest is still to come:
 coral beauty angelfish sat on dark blue water full of floating white particles (one frame: ~1600 specks the finder
 proposes at the default sensitivity). Specks only, not a clone brush: small round spots on a fairly even background.
 
-- **Recipe:** `heal` — a list (≤ 2000, null when none) of `{x, y, r, dx?, dy?}`. **Anchored to the photo as shot**:
+- **Recipe:** `heal` — a list (≤ 2000, null when none) of `{x, y, r, dx?, dy?, mode?, path?}` (the last two: strokes
+  and clone, below). **Anchored to the photo as shot**:
   x, y are fractions of the upright original's width and height, r and the source offset (dx, dy) fractions of its
   long edge in the original's orientation. Unlike masks (which live in the frame before the crop, after turning and
   straightening), a spot must stay on its speck when the photo is straightened or turned later — a mask a few pixels
@@ -352,9 +353,32 @@ proposes at the default sensitivity). Specks only, not a clone brush: small roun
   leave the spots out of their URL (2000 spots don't fit in one; invisible at tile size anyway).
 - **MCP:** `heal` in `edit_photos` / `render_preview`; recipes with more than 40 spots are summed up ("1661 healed
   spots") in what tools return, instead of 100 KB of coordinates.
-- Stitching's shared edit drops spots (they belong to one frame). *Later:* an AI subject mask to keep proposals off
-  the subject entirely; a feather control; dark specks (dust on a bright sky) — the same finder on the inverted
-  luminance.
+- **Off the subject (Nov 30):** on PB302702 the finder still put 27 of 1661 proposals on the angelfish (her dark,
+  finely detailed head). `heal/detect` now reads the photo's AI subject mask (`AiMasks`, the same one masks use) and
+  drops a proposal when the mask is ≥ 0.5 at its centre or anywhere on its rim — a heal next to the fish's edge would
+  smudge it, so the rim counts. `skipSubject` (default true, a checkbox in the UI) turns it off; the response says how
+  many were left out (`onSubject`) and whether a mask was there at all (`subjectMasked`: no model, nothing skipped).
+- **Strokes and clone (Nov 30):** for things longer than a speck (a stray fin, a cable, a photobomber's edge) and for
+  texture that a matched patch would blur. A spot gains `path` (further points after x, y, flat `[x1, y1, …]`, ≤ 256,
+  same terms as x, y; r is the half-width) and `mode: "clone"`. One list, one anchor scheme, one place in the
+  pipeline — a stroke is just a spot with more points, so turning, cropping, undo and MCP needed nothing new.
+  - *Shape:* the union of discs of radius r along the polyline; the distance field is built segment by segment over
+    each segment's own box, so a long thin stroke costs its area.
+  - *Heal stroke:* one plane through the ring (the round spot's shift) can't follow a long stroke whose ends sit on
+    different backgrounds, so the surroundings' difference is measured on the band 1–1.35 r and carried inside as a
+    **membrane** — Laplace's equation with the band as the boundary, over-relaxed Gauss–Seidel on a coarse grid (cells
+    ≤ 0.3 r so the band has some, ≤ 64 across), sampled back bilinearly. A cheap Poisson-style heal.
+  - *Clone:* the source verbatim (still a whole-pixel offset), a firmer edge (full to 0.7 r) and no shift — it's for
+    copying texture and edges as they are; the picker weighs a brightness mismatch 4× more for it.
+  - *Source picking* for shapes: rings and insides sampled along the stroke; candidates in 16 directions at a few radii
+    and also at the stroke's own length (a long stroke along an edge finds its match beside it); rejected when the
+    shifted spine comes within 2 r of the stroke (copying what's being painted over) or meets another spot.
+  - *UI:* the heal tool's brush is Heal or Clone (H / C); a click is a spot, a drag paints a stroke (points kept every
+    ~0.4 r on screen); strokes draw as outlines (a thick path minus a slightly thinner one, through an SVG mask), clones
+    in blue; the brush's size follows the pointer. While healing, a drag paints instead of panning — the wheel pans.
+- Stitching's shared edit drops spots (they belong to one frame). *Later:* a feather control; dark specks (dust on a
+  bright sky) — the same finder on the inverted luminance; healing a stroke along the photo's own edge (the band is
+  cut off there and the membrane leans on one side).
 
 ### Geometry: rotate, straighten, crop
 - Recipe: `rotate` (quarter turns clockwise), `angle` (straightening, degrees clockwise, +/-45: the photo turns

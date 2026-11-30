@@ -9,11 +9,18 @@ namespace Yape.Host.Develop;
 /// of the photo from nearby. Anchored to the photo itself, not the frame: the centre is a fraction of the upright
 /// original's width and height, the radius and the source offset fractions of its long edge, in the original's
 /// orientation — so turning, straightening and cropping never move a spot off its speck.
+///
+/// With a <see cref="Path"/> it's a brush stroke instead: from (X, Y) through the path's points, R wide on each
+/// side — for something longer than a speck (a stray fin, a cable, a scratch). <see cref="Mode"/> "clone" copies
+/// the source as it is (a hard-edged thing in a textured place), where a heal matches it to its new surroundings.
 /// </summary>
 public sealed record HealSpot
 {
     /// <summary>A reef tank's water can hold a couple of thousand specks in one frame.</summary>
     public const int Max = 2000;
+    /// <summary>The most points a stroke keeps (the UI thins a drag to a point every ~half radius).</summary>
+    public const int MaxPath = 256;
+    public const string CloneMode = "clone";
 
     public double X { get; init; }
     public double Y { get; init; }
@@ -21,14 +28,46 @@ public sealed record HealSpot
     /// <summary>Where the patch comes from, relative to the centre; null (both) = picked automatically when rendering.</summary>
     public double? Dx { get; init; }
     public double? Dy { get; init; }
+    /// <summary>null = heal (matched to the surroundings), "clone" = copied as it is.</summary>
+    public string? Mode { get; init; }
+    /// <summary>A stroke's further points after (X, Y), flat: [x1, y1, x2, y2, …], in the same terms as X and Y.</summary>
+    public double[]? Path { get; init; }
 
     [JsonIgnore]
     public bool HasSource => Dx is not null && Dy is not null;
+    [JsonIgnore]
+    public bool IsClone => Mode == CloneMode;
+    [JsonIgnore]
+    public bool IsStroke => Path is { Length: >= 2 };
+
+    /// <summary>The stroke's points (X, Y first), or just the centre.</summary>
+    public IEnumerable<(double U, double V)> Points()
+    {
+        yield return (X, Y);
+        if (Path is { } p)
+            for (var i = 0; i + 1 < p.Length; i += 2) yield return (p[i], p[i + 1]);
+    }
 
     public HealSpot Clamped()
     {
         static double C(double v, double lo, double hi) => double.IsFinite(v) ? Math.Round(Math.Clamp(v, lo, hi), 5) : lo;
         var source = Dx is { } dx && Dy is { } dy && double.IsFinite(dx) && double.IsFinite(dy) && Math.Abs(dx) + Math.Abs(dy) > 1e-6;
+        double[]? path = null;
+        if (Path is { Length: >= 2 } raw)
+        {
+            var pts = new List<double>();
+            double lx = C(X, 0, 1), ly = C(Y, 0, 1);
+            for (var i = 0; i + 1 < raw.Length && pts.Count < MaxPath * 2; i += 2)
+            {
+                double x = C(raw[i], 0, 1), y = C(raw[i + 1], 0, 1);
+                // A repeated point adds nothing.
+                if (x == lx && y == ly) continue;
+                pts.Add(x);
+                pts.Add(y);
+                (lx, ly) = (x, y);
+            }
+            if (pts.Count > 0) path = [.. pts];
+        }
         return new HealSpot
         {
             X = C(X, 0, 1),
@@ -36,6 +75,8 @@ public sealed record HealSpot
             R = C(R, 0.0005, 0.1),
             Dx = source ? C(Dx!.Value, -0.5, 0.5) : null,
             Dy = source ? C(Dy!.Value, -0.5, 0.5) : null,
+            Mode = Mode == CloneMode ? CloneMode : null,
+            Path = path,
         };
     }
 }
@@ -143,38 +184,52 @@ public static class Heal
     {
         if (recipe.Heal is not { Length: > 0 } spots) return;
         var frame = new HealFrame(recipe, w, h);
-        var placed = spots.Select(s =>
-        {
-            var (x, y) = frame.ToRender(s.X, s.Y);
-            return new Spot(x, y, Math.Max(0.75, s.R * frame.Scale));
-        }).ToArray();
+        var placed = spots.Select(s => Place(frame, s)).ToArray();
         for (var i = 0; i < spots.Length; i++)
         {
             var p = placed[i];
+            var shaped = spots[i].IsStroke || spots[i].IsClone;
+            var shape = shaped ? PlaceShape(frame, spots[i]) : null;
             // Off this render (cropped away): nothing to do.
-            if (p.X + p.R * RingOut < 0 || p.Y + p.R * RingOut < 0 || p.X - p.R * RingOut > w - 1 || p.Y - p.R * RingOut > h - 1) continue;
+            var (bx0, by0, bx1, by1) = shape?.Bounds(RingOut) ?? (p.X - p.R * RingOut, p.Y - p.R * RingOut, p.X + p.R * RingOut, p.Y + p.R * RingOut);
+            if (bx1 < 0 || by1 < 0 || bx0 > w - 1 || by0 > h - 1) continue;
+            var others = placed.Where((_, j) => j != i);
             var (ox, oy) = spots[i].HasSource
                 ? frame.VectorToRender(spots[i].Dx!.Value, spots[i].Dy!.Value)
-                : PickSource(data, w, h, p, placed.Where((_, j) => j != i));
-            Blend(data, w, h, p, (int)Math.Round(ox), (int)Math.Round(oy));
+                : shape is not null
+                    ? PickShapeSource(data, w, h, shape, spots[i].IsClone, others)
+                    : PickSource(data, w, h, p, others);
+            if (shape is not null) BlendShape(data, w, h, shape, (int)Math.Round(ox), (int)Math.Round(oy), spots[i].IsClone);
+            else Blend(data, w, h, p, (int)Math.Round(ox), (int)Math.Round(oy));
         }
+    }
+
+    /// <summary>A spot's centre and radius in render px (a stroke's first point).</summary>
+    static Spot Place(HealFrame frame, HealSpot s)
+    {
+        var (x, y) = frame.ToRender(s.X, s.Y);
+        return new Spot(x, y, Math.Max(0.75, s.R * frame.Scale));
+    }
+
+    static Shape PlaceShape(HealFrame frame, HealSpot s)
+    {
+        var pts = s.Points().Select(p => frame.ToRender(p.U, p.V)).ToArray();
+        return new Shape([.. pts.Select(p => p.X)], [.. pts.Select(p => p.Y)], Math.Max(0.75, s.R * frame.Scale));
     }
 
     /// <summary>The spots without a source get one, picked on these pixels (a render with the recipe's geometry).</summary>
     public static HealSpot[] Resolve(Pixels px, Recipe recipe, IReadOnlyList<HealSpot> spots, IReadOnlyList<HealSpot>? others = null)
     {
         var frame = new HealFrame(recipe, px.Width, px.Height);
-        Spot Place(HealSpot s)
-        {
-            var (x, y) = frame.ToRender(s.X, s.Y);
-            return new Spot(x, y, Math.Max(0.75, s.R * frame.Scale));
-        }
-        var all = spots.Concat(others ?? []).Select(Place).ToArray();
+        var all = spots.Concat(others ?? []).Select(s => Place(frame, s)).ToArray();
         // Each pick only reads the pixels: in parallel (a couple of thousand proposals take ~1 ms each).
         return spots.AsParallel().AsOrdered().Select((s, i) =>
         {
             if (s.HasSource) return s;
-            var (ox, oy) = PickSource(px.Data, px.Width, px.Height, all[i], all.Where((_, j) => j != i));
+            var avoid = all.Where((_, j) => j != i);
+            var (ox, oy) = s.IsStroke || s.IsClone
+                ? PickShapeSource(px.Data, px.Width, px.Height, PlaceShape(frame, s), s.IsClone, avoid)
+                : PickSource(px.Data, px.Width, px.Height, all[i], avoid);
             var (dx, dy) = frame.VectorToOriginal(Math.Round(ox), Math.Round(oy));
             return (s with { Dx = dx, Dy = dy }).Clamped();
         }).ToArray();
@@ -325,6 +380,323 @@ public static class Heal
                 var p = ((y - y0) * bw + (x - x0)) * 3;
                 for (var c = 0; c < 3; c++)
                     data[i + c] = (ushort)Math.Clamp((int)(data[i + c] + a * (patch[p + c] - data[i + c]) + 0.5f), 0, 65535);
+            }
+    }
+
+    // --- Strokes and clones ----------------------------------------------------------------------------------
+
+    /// <summary>A brush stroke (or a lone point) in render px: R wide on each side of the polyline through the points.</summary>
+    public sealed class Shape(double[] xs, double[] ys, double r)
+    {
+        public readonly double[] Xs = xs, Ys = ys;
+        public readonly double R = r;
+
+        /// <summary>The box the stroke reaches, with `reach` radii around it.</summary>
+        public (double X0, double Y0, double X1, double Y1) Bounds(double reach) =>
+            (Xs.Min() - R * reach, Ys.Min() - R * reach, Xs.Max() + R * reach, Ys.Max() + R * reach);
+
+        /// <summary>Distance from (x, y) to the polyline, in px.</summary>
+        public double Distance(double x, double y)
+        {
+            if (Xs.Length == 1) return Math.Sqrt((x - Xs[0]) * (x - Xs[0]) + (y - Ys[0]) * (y - Ys[0]));
+            var best = double.MaxValue;
+            for (var i = 0; i + 1 < Xs.Length; i++) best = Math.Min(best, Segment(x, y, Xs[i], Ys[i], Xs[i + 1], Ys[i + 1]));
+            return best;
+        }
+
+        static double Segment(double px, double py, double ax, double ay, double bx, double by)
+        {
+            double vx = bx - ax, vy = by - ay;
+            var len2 = vx * vx + vy * vy;
+            var t = len2 < 1e-12 ? 0 : Math.Clamp(((px - ax) * vx + (py - ay) * vy) / len2, 0, 1);
+            double dx = px - (ax + t * vx), dy = py - (ay + t * vy);
+            return Math.Sqrt(dx * dx + dy * dy);
+        }
+
+        /// <summary>
+        /// Distance to the polyline for every pixel of a box (x0, y0, bw×bh), out to `reach` px (further: MaxValue).
+        /// Segment by segment over each one's own box, so a long thin stroke costs its area, not its box's.
+        /// </summary>
+        public float[] Field(int x0, int y0, int bw, int bh, double reach)
+        {
+            var f = new float[bw * bh];
+            Array.Fill(f, float.MaxValue);
+            var segments = Math.Max(1, Xs.Length - 1);
+            for (var s = 0; s < segments; s++)
+            {
+                double ax = Xs[s], ay = Ys[s];
+                double bx = Xs.Length > 1 ? Xs[s + 1] : ax, by = Ys.Length > 1 ? Ys[s + 1] : ay;
+                int sx0 = Math.Max(x0, (int)Math.Floor(Math.Min(ax, bx) - reach)), sx1 = Math.Min(x0 + bw - 1, (int)Math.Ceiling(Math.Max(ax, bx) + reach));
+                int sy0 = Math.Max(y0, (int)Math.Floor(Math.Min(ay, by) - reach)), sy1 = Math.Min(y0 + bh - 1, (int)Math.Ceiling(Math.Max(ay, by) + reach));
+                for (var y = sy0; y <= sy1; y++)
+                    for (var x = sx0; x <= sx1; x++)
+                    {
+                        var d = (float)Segment(x, y, ax, ay, bx, by);
+                        var k = (y - y0) * bw + (x - x0);
+                        if (d < f[k]) f[k] = d;
+                    }
+            }
+            return f;
+        }
+
+        /// <summary>Points along the polyline, about `step` px apart (both ends included).</summary>
+        public IEnumerable<(double X, double Y)> Along(double step)
+        {
+            yield return (Xs[0], Ys[0]);
+            for (var i = 0; i + 1 < Xs.Length; i++)
+            {
+                double vx = Xs[i + 1] - Xs[i], vy = Ys[i + 1] - Ys[i];
+                var n = Math.Max(1, (int)Math.Ceiling(Math.Sqrt(vx * vx + vy * vy) / step));
+                for (var k = 1; k <= n; k++) yield return (Xs[i] + vx * k / n, Ys[i] + vy * k / n);
+            }
+        }
+    }
+
+    static List<T> Thin<T>(List<T> v, int max)
+    {
+        if (v.Count <= max) return v;
+        var step = (double)v.Count / max;
+        return [.. Enumerable.Range(0, max).Select(i => v[(int)(i * step)])];
+    }
+
+    /// <summary>
+    /// A source for a stroke or a clone (an offset in render px), like <see cref="PickSource"/>: candidates in 16
+    /// directions, a few radii away and also a stroke's own length away (a long stroke along an edge finds its
+    /// match beside it), inside the photo, not overlapping the stroke itself or another spot; the best match of the
+    /// surroundings wins — for a clone, which is copied as it is, matching brightness counts for more.
+    /// </summary>
+    public static (double X, double Y) PickShapeSource(ushort[] data, int w, int h, Shape shape, bool clone, IEnumerable<Spot> avoid)
+    {
+        var r = shape.R;
+        var along = shape.Along(Math.Max(1, r * 0.5)).ToList();
+        var ringL = new List<(double X, double Y)>();
+        var innerL = new List<(double X, double Y)>();
+        foreach (var (ax, ay) in along)
+        {
+            innerL.Add((ax, ay));
+            for (var a = 0; a < 12; a++)
+            {
+                var t = a * Math.PI / 6;
+                double rx = ax + 1.15 * r * Math.Cos(t), ry = ay + 1.15 * r * Math.Sin(t);
+                if (shape.Distance(rx, ry) >= 1.05 * r) ringL.Add((rx, ry));
+                if (a % 2 == 0) innerL.Add((ax + 0.6 * r * Math.Cos(t), ay + 0.6 * r * Math.Sin(t)));
+            }
+        }
+        // Only what's in the photo: a stroke along its edge has half a ring, and it's that half that must match.
+        bool In((double X, double Y) p) => p.X >= 0 && p.Y >= 0 && p.X <= w - 1 && p.Y <= h - 1;
+        var ring = Thin(ringL.Where(In).ToList(), 480);
+        var inner = Thin(innerL.Where(In).ToList(), 240);
+        var spine = Thin(along, 64);
+        if (ring.Count == 0 || inner.Count == 0) return (Math.Round(r * 3), 0);
+        var (sx0, sy0, sx1, sy1) = shape.Bounds(RingOut);
+        var extent = Math.Max(sx1 - sx0, sy1 - sy0) - 2 * r * RingOut;
+        // The box the source has to fit in the photo: the stroke's own, as far as it's in the photo itself.
+        double bx0 = Math.Max(0, sx0), by0 = Math.Max(0, sy0), bx1 = Math.Min(w - 1, sx1), by1 = Math.Min(h - 1, sy1);
+        var others = avoid.ToArray();
+
+        var dst = new float[ring.Count * 3];
+        for (var k = 0; k < ring.Count; k++) Sample(data, w, h, ring[k].X, ring[k].Y, dst, k * 3);
+        var noise = Spread(dst, ring.Count);
+        var src = new float[ring.Count * 3];
+        var ins = new float[inner.Count * 3];
+
+        double[] dists = [.. new[] { 2.6 * r, 3.4 * r, 4.5 * r, extent * 0.6 + 2.6 * r, extent + 2.6 * r }.Distinct()];
+        (double X, double Y)? best = null;
+        var bestCost = double.MaxValue;
+        foreach (var dist in dists)
+            for (var a = 0; a < 16; a++)
+            {
+                var t = a * Math.PI / 8;
+                var d = Math.Max(dist, r * RingOut + r + 2);
+                var ox = Math.Round(d * Math.Cos(t));
+                var oy = Math.Round(d * Math.Sin(t));
+                if (bx0 + ox < 0 || by0 + oy < 0 || bx1 + ox > w - 1 || by1 + oy > h - 1) continue;
+                // The source mustn't take in the stroke itself (that's what's being painted over)…
+                if (spine.Any(p => shape.Distance(p.X + ox, p.Y + oy) < 2 * r)) continue;
+                // …nor another spot (a speck in the patch).
+                if (others.Any(o => o.X + o.R >= bx0 + ox && o.X - o.R <= bx1 + ox && o.Y + o.R >= by0 + oy && o.Y - o.R <= by1 + oy
+                                    && spine.Any(p => Math.Pow(o.X - p.X - ox, 2) + Math.Pow(o.Y - p.Y - oy, 2) < Math.Pow(o.R + r, 2))))
+                    continue;
+
+                for (var k = 0; k < ring.Count; k++) Sample(data, w, h, ring[k].X + ox, ring[k].Y + oy, src, k * 3);
+                for (var k = 0; k < inner.Count; k++) Sample(data, w, h, inner[k].X + ox, inner[k].Y + oy, ins, k * 3);
+                double texture = 0, shift = 0;
+                for (var c = 0; c < 3; c++)
+                {
+                    double mean = 0;
+                    for (var k = 0; k < ring.Count; k++) mean += dst[k * 3 + c] - src[k * 3 + c];
+                    mean /= ring.Count;
+                    shift += mean * mean;
+                    for (var k = 0; k < ring.Count; k++)
+                    {
+                        var e = dst[k * 3 + c] - src[k * 3 + c] - mean;
+                        texture += e * e;
+                    }
+                }
+                texture /= ring.Count;
+                var lumRing = Luma(src, ring.Count);
+                Array.Sort(lumRing);
+                var median = lumRing[lumRing.Length / 2];
+                double speck = 0;
+                for (var k = 0; k < inner.Count; k++)
+                {
+                    var dev = Math.Abs(0.2126 * ins[k * 3] + 0.7152 * ins[k * 3 + 1] + 0.0722 * ins[k * 3 + 2] - median);
+                    speck = Math.Max(speck, dev - 3 * noise);
+                }
+                var cost = texture + (clone ? 2 : 0.5) * shift + 8 * speck * speck + 0.05 * noise * noise * d / r;
+                if (cost < bestCost)
+                {
+                    bestCost = cost;
+                    best = (ox, oy);
+                }
+            }
+        // Nowhere fits (a stroke across most of the photo): beside it, and the user moves it.
+        return best ?? (Math.Round(r * 3), 0);
+    }
+
+    /// <summary>
+    /// A stroke or clone painted in: the source copied (whole-pixel offset), for a heal shifted by the difference of
+    /// the surroundings — measured on the band just outside the stroke and carried inside smoothly (a membrane: the
+    /// band's difference as the boundary, Laplace's equation inside, solved on a coarse grid; for a long stroke one
+    /// plane wouldn't do, its ends can sit on different backgrounds) — and blended with a soft edge. A clone has a
+    /// firmer edge and no shift: it's for copying texture as it is.
+    /// </summary>
+    static void BlendShape(ushort[] data, int w, int h, Shape s, int ox, int oy, bool clone)
+    {
+        var r = s.R;
+        var (fx0, fy0, fx1, fy1) = s.Bounds(RingOut);
+        int x0 = Math.Max(0, (int)Math.Floor(fx0) - 1), x1 = Math.Min(w - 1, (int)Math.Ceiling(fx1) + 1);
+        int y0 = Math.Max(0, (int)Math.Floor(fy0) - 1), y1 = Math.Min(h - 1, (int)Math.Ceiling(fy1) + 1);
+        if (x0 > x1 || y0 > y1) return;
+        int bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+        var field = s.Field(x0, y0, bw, bh, r * RingOut + 1);
+
+        // The patch first (source and stroke may overlap when the user puts it so).
+        var patch = new float[bw * bh * 3];
+        for (var y = y0; y <= y1; y++)
+            for (var x = x0; x <= x1; x++)
+            {
+                var k = (y - y0) * bw + (x - x0);
+                if (field[k] >= r) continue;
+                var j = (Math.Clamp(y + oy, 0, h - 1) * w + Math.Clamp(x + ox, 0, w - 1)) * 3;
+                for (var c = 0; c < 3; c++) patch[k * 3 + c] = data[j + c];
+            }
+        if (!clone) Membrane(data, w, h, s, field, x0, y0, bw, bh, ox, oy, patch);
+
+        var core = clone ? 0.7 : Core;
+        for (var y = y0; y <= y1; y++)
+            for (var x = x0; x <= x1; x++)
+            {
+                var k = (y - y0) * bw + (x - x0);
+                var d = field[k] / r;
+                if (d >= 1) continue;
+                var t = Math.Clamp((d - core) / (1 - core), 0, 1);
+                var a = (float)(1 - t * t * (3 - 2 * t));
+                var i = (y * w + x) * 3;
+                for (var c = 0; c < 3; c++)
+                    data[i + c] = (ushort)Math.Clamp((int)(data[i + c] + a * (patch[k * 3 + c] - data[i + c]) + 0.5f), 0, 65535);
+            }
+    }
+
+    /// <summary>Adds to the patch (inside the stroke) the surroundings' difference, carried in from the band around it.</summary>
+    static void Membrane(ushort[] data, int w, int h, Shape s, float[] field, int x0, int y0, int bw, int bh, int ox, int oy, float[] patch)
+    {
+        var r = s.R;
+        // Cells small enough that the band (0.35 r) has some, few enough to solve quickly.
+        var g = Math.Max(1, (int)Math.Min(Math.Ceiling(Math.Max(bw, bh) / 64.0), Math.Floor(r * 0.3)));
+        int gw = (bw + g - 1) / g, gh = (bh + g - 1) / g;
+        var sum = new double[gw * gh * 3];
+        var cnt = new int[gw * gh];
+        var inside = new bool[gw * gh];
+        for (var y = y0; y < y0 + bh; y++)
+            for (var x = x0; x < x0 + bw; x++)
+            {
+                var k = (y - y0) * bw + (x - x0);
+                var d = field[k] / r;
+                var cell = (y - y0) / g * gw + (x - x0) / g;
+                if (d < 1)
+                {
+                    inside[cell] = true;
+                    continue;
+                }
+                if (d > RingOut) continue;
+                var i = (y * w + x) * 3;
+                var j = (Math.Clamp(y + oy, 0, h - 1) * w + Math.Clamp(x + ox, 0, w - 1)) * 3;
+                for (var c = 0; c < 3; c++) sum[cell * 3 + c] += data[i + c] - data[j + c];
+                cnt[cell]++;
+            }
+        // 0 nothing, 1 known (on the band), 2 solved for (inside only).
+        var state = new byte[gw * gh];
+        var val = new double[gw * gh * 3];
+        var mean = new double[3];
+        var known = 0;
+        for (var cell = 0; cell < state.Length; cell++)
+            if (cnt[cell] > 0)
+            {
+                state[cell] = 1;
+                known++;
+                for (var c = 0; c < 3; c++) mean[c] += val[cell * 3 + c] = sum[cell * 3 + c] / cnt[cell];
+            }
+        if (known == 0) return;
+        var unknown = new List<int>();
+        for (var cell = 0; cell < state.Length; cell++)
+            if (state[cell] == 0 && inside[cell])
+            {
+                state[cell] = 2;
+                unknown.Add(cell);
+                for (var c = 0; c < 3; c++) val[cell * 3 + c] = mean[c] / known;
+            }
+        // Over-relaxed Gauss–Seidel; across a stroke's width it settles in a few dozen sweeps.
+        const double Omega = 1.7;
+        var sweeps = Math.Clamp((int)(4 * Math.Pow(2 * r / g, 2)), 60, 600);
+        for (var it = 0; it < sweeps; it++)
+            foreach (var cell in unknown)
+            {
+                int cx = cell % gw, cy = cell / gw, n = 0;
+                double s0 = 0, s1 = 0, s2 = 0;
+                void Add(int nb)
+                {
+                    if (state[nb] == 0) return;
+                    s0 += val[nb * 3];
+                    s1 += val[nb * 3 + 1];
+                    s2 += val[nb * 3 + 2];
+                    n++;
+                }
+                if (cx > 0) Add(cell - 1);
+                if (cx < gw - 1) Add(cell + 1);
+                if (cy > 0) Add(cell - gw);
+                if (cy < gh - 1) Add(cell + gw);
+                if (n == 0) continue;
+                val[cell * 3] += Omega * (s0 / n - val[cell * 3]);
+                val[cell * 3 + 1] += Omega * (s1 / n - val[cell * 3 + 1]);
+                val[cell * 3 + 2] += Omega * (s2 / n - val[cell * 3 + 2]);
+            }
+        // Per pixel: bilinear between the cells' centres (those with a value).
+        for (var y = y0; y < y0 + bh; y++)
+            for (var x = x0; x < x0 + bw; x++)
+            {
+                var k = (y - y0) * bw + (x - x0);
+                if (field[k] >= r) continue;
+                double gx = (x - x0 + 0.5) / g - 0.5, gy = (y - y0 + 0.5) / g - 0.5;
+                int ix = (int)Math.Floor(gx), iy = (int)Math.Floor(gy);
+                double fx = gx - ix, fy = gy - iy, wsum = 0, c0 = 0, c1 = 0, c2 = 0;
+                for (var dy = 0; dy <= 1; dy++)
+                    for (var dx = 0; dx <= 1; dx++)
+                    {
+                        int cx = ix + dx, cy = iy + dy;
+                        if (cx < 0 || cy < 0 || cx >= gw || cy >= gh) continue;
+                        var cell = cy * gw + cx;
+                        if (state[cell] == 0) continue;
+                        var wt = (dx == 1 ? fx : 1 - fx) * (dy == 1 ? fy : 1 - fy) + 1e-6;
+                        c0 += wt * val[cell * 3];
+                        c1 += wt * val[cell * 3 + 1];
+                        c2 += wt * val[cell * 3 + 2];
+                        wsum += wt;
+                    }
+                if (wsum <= 0) continue;
+                patch[k * 3] += (float)(c0 / wsum);
+                patch[k * 3 + 1] += (float)(c1 / wsum);
+                patch[k * 3 + 2] += (float)(c2 / wsum);
             }
     }
 
@@ -508,11 +880,19 @@ public static class Heal
         return sample.Count > 0 ? sample[sample.Count / 2] : 0;
     }
 
+    /// <summary>What "Find specks" proposes, and how many it left out for being on the subject.</summary>
+    public sealed record Proposal(HealSpot[] Spots, int OnSubject);
+
+    /// <summary>Where a proposal counts as on the subject: the AI mask at least this strong at its centre or edge.</summary>
+    const float SubjectCutoff = 0.5f;
+
     /// <summary>
     /// Proposals for the recipe: specks found on a render with the recipe's geometry (the proxy), minus those an
-    /// existing spot already covers, each with its source picked — so the user sees exactly what accepting gives.
+    /// existing spot already covers and — given the photo's AI subject mask (strength 0…1 at a point of the photo as
+    /// shot) — those on the subject: a fish's fine bright detail is what the finder mistakes most, and a heal there
+    /// would smudge it. Each comes with its source picked, so the user sees exactly what accepting gives.
     /// </summary>
-    public static HealSpot[] Propose(Pixels px, Recipe recipe, double sensitivity)
+    public static Proposal Propose(Pixels px, Recipe recipe, double sensitivity, Func<double, double, float>? subject = null)
     {
         var frame = new HealFrame(recipe, px.Width, px.Height);
         var existing = (recipe.Heal ?? []).Select(s =>
@@ -523,11 +903,28 @@ public static class Heal
         var specks = FindSpecks(px, sensitivity, Math.Max(0, HealSpot.Max - existing.Length))
             .Where(p => !existing.Any(e => Math.Pow(e.X - p.X, 2) + Math.Pow(e.Y - p.Y, 2) < Math.Pow(e.R, 2)))
             .ToList();
+        var onSubject = 0;
+        if (subject is not null)
+        {
+            bool On(Spot p)
+            {
+                for (var a = -1; a < 8; a++)
+                {
+                    var (x, y) = a < 0 ? (p.X, p.Y) : (p.X + p.R * Math.Cos(a * Math.PI / 4), p.Y + p.R * Math.Sin(a * Math.PI / 4));
+                    var (u, v) = frame.ToOriginal(x, y);
+                    if (subject(u, v) >= SubjectCutoff) return true;
+                }
+                return false;
+            }
+            var kept = specks.Where(p => !On(p)).ToList();
+            onSubject = specks.Count - kept.Count;
+            specks = kept;
+        }
         var spots = specks.Select(p =>
         {
             var (u, v) = frame.ToOriginal(p.X, p.Y);
             return new HealSpot { X = u, Y = v, R = p.R / frame.Scale }.Clamped();
         }).ToList();
-        return Resolve(px, recipe, spots, recipe.Heal);
+        return new Proposal(Resolve(px, recipe, spots, recipe.Heal), onSubject);
     }
 }

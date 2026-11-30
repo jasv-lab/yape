@@ -43,7 +43,14 @@ export interface HealSpot {
   /** Where the patch comes from, relative to the centre; absent = picked automatically. */
   dx?: number
   dy?: number
+  /** Absent = heal (matched to its surroundings); 'clone' = the source copied as it is. */
+  mode?: 'clone'
+  /** A brush stroke's further points after (x, y), flat: [x1, y1, x2, y2, …]. */
+  path?: number[]
 }
+
+/** The most points a stroke keeps (HealSpot.MaxPath). */
+export const MAX_PATH = 256
 
 /** The most spots a photo keeps (HealSpot.Max): a reef tank's water can hold a couple of thousand specks. */
 export const MAX_SPOTS = 2000
@@ -56,7 +63,17 @@ function cleanSpot(s: HealSpot): HealSpot {
     out.dx = round5(s.dx)
     out.dy = round5(s.dy)
   }
+  if (s.mode === 'clone') out.mode = 'clone'
+  if (s.path && s.path.length >= 2) out.path = s.path.slice(0, MAX_PATH * 2).map(round5)
   return out
+}
+
+/** A spot's points (a stroke's, or just its centre), as [u, v] pairs of the photo as shot. */
+export function spotPoints(s: HealSpot): [number, number][] {
+  const pts: [number, number][] = [[s.x, s.y]]
+  const p = s.path ?? []
+  for (let i = 0; i + 1 < p.length; i += 2) pts.push([p[i], p[i + 1]])
+  return pts
 }
 
 /**
@@ -504,8 +521,19 @@ export class Develop {
   readonly proposals = signal<HealSpot[] | null>(null)
   readonly sensitivity = signal(50)
   readonly finding = signal(false)
+  /** "Find specks" leaves the AI subject alone (a fish's fine bright detail isn't a speck). */
+  readonly skipSubject = signal(true)
+  /** How many specks the last search left out for being on the subject; null = no subject mask was used. */
+  readonly onSubject = signal<number | null>(null)
+  /** What a click or a drag with the heal tool makes: a heal (matched to its surroundings) or a clone (copied as is). */
+  readonly brush = signal<'heal' | 'clone'>('heal')
   readonly spots = computed(() => this.recipe().heal ?? [])
-  private readonly detect$ = new Subject<{ id: number; recipe: Recipe; sensitivity: number }>()
+  private readonly detect$ = new Subject<{
+    id: number
+    recipe: Recipe
+    sensitivity: number
+    skipSubject: boolean
+  }>()
 
   /** The recipe for this photo has arrived (crop mode waits for it). */
   private readonly loaded = signal(false)
@@ -571,15 +599,15 @@ export class Develop {
     this.detect$
       .pipe(
         debounceTime(150),
-        switchMap(({ id, recipe, sensitivity }) => {
+        switchMap(({ id, recipe, sensitivity, skipSubject }) => {
           this.finding.set(true)
           return this.http
-            .post<{ spots: HealSpot[] }>(`/api/develop/${id}/heal/detect`, {
-              recipe: clean(recipe),
-              sensitivity,
-            })
+            .post<{ spots: HealSpot[]; onSubject: number; subjectMasked: boolean }>(
+              `/api/develop/${id}/heal/detect`,
+              { recipe: clean(recipe), sensitivity, skipSubject },
+            )
             .pipe(
-              map((r) => ({ id, spots: r.spots })),
+              map((r) => ({ id, spots: r.spots, onSubject: r.subjectMasked ? r.onSubject : null })),
               catchError((e) => {
                 this.notices.show(`Couldn't look for specks: ${errorText(e)}`, 'error')
                 return of(null)
@@ -590,7 +618,10 @@ export class Develop {
       )
       .subscribe((r) => {
         this.finding.set(false)
-        if (r && this.photoId() === r.id && this.proposals() !== null) this.proposals.set(r.spots)
+        if (r && this.photoId() === r.id && this.proposals() !== null) {
+          this.proposals.set(r.spots)
+          this.onSubject.set(r.onSubject)
+        }
       })
 
     // Saved a moment after the last change (one request per pause, not per slider step).
@@ -649,7 +680,16 @@ export class Develop {
         icon: 'heal',
         shortcut: 'H',
         when: () => this.photoId() !== null && !this.cropDraft(),
-        run: () => this.toggleHeal(),
+        run: () => this.toggleHeal(!(this.healMode() && this.brush() === 'heal'), 'heal'),
+      },
+      {
+        id: 'develop.clone',
+        label: 'Clone (paint over something with a copy from elsewhere)',
+        group: 'Develop',
+        icon: 'heal',
+        shortcut: 'C',
+        when: () => this.photoId() !== null && !this.cropDraft(),
+        run: () => this.toggleHeal(!(this.healMode() && this.brush() === 'clone'), 'clone'),
       },
       {
         id: 'develop.findSpecks',
@@ -863,8 +903,12 @@ export class Develop {
     })
   }
 
-  /** The heal tool on or off; on, masks and focus picking step aside (one tool on the photo at a time). */
-  toggleHeal(on = !this.healMode()) {
+  /**
+   * The heal tool on or off (and which brush, heal or clone); on, masks and focus picking step aside (one tool on
+   * the photo at a time).
+   */
+  toggleHeal(on = !this.healMode(), brush?: 'heal' | 'clone') {
+    if (brush) this.brush.set(brush)
     this.healMode.set(on)
     if (on) {
       this.selectedMask.set(null)
@@ -876,10 +920,11 @@ export class Develop {
   }
 
   /**
-   * Heals a spot at (u, v) of the photo as shot. Its source is picked by the backend first (on the proxy, a few ms),
-   * so what's saved renders the same at every size; if that fails, it's picked at render time instead.
+   * Heals (or clones, with the clone brush) a spot at (u, v) of the photo as shot — or a stroke from there through
+   * `path` ([u1, v1, u2, v2, …]). Its source is picked by the backend first (on the proxy, a few ms), so what's
+   * saved renders the same at every size; if that fails, it's picked at render time instead.
    */
-  addSpot(u: number, v: number) {
+  addSpot(u: number, v: number, path?: number[]) {
     const id = this.photoId()
     if (id === null) return
     if (this.spots().length >= MAX_SPOTS) {
@@ -887,6 +932,9 @@ export class Develop {
       return
     }
     const spot: HealSpot = { x: u, y: v, r: this.spotSize() }
+    if (this.brush() === 'clone') spot.mode = 'clone'
+    if (path && path.length >= 2) spot.path = path.slice(0, MAX_PATH * 2)
+    const label = `${spot.mode === 'clone' ? 'Clone' : 'Heal'} ${spot.path ? 'stroke' : 'spot'}`
     this.http
       .post<{ spots: HealSpot[] }>(`/api/develop/${id}/heal/sources`, {
         recipe: clean(this.recipe()),
@@ -899,7 +947,7 @@ export class Develop {
       .subscribe((s) => {
         if (this.photoId() !== id) return
         const spots = this.spots()
-        this.replace({ ...this.recipe(), heal: [...spots, s] }, 'Heal spot')
+        this.replace({ ...this.recipe(), heal: [...spots, s] }, label)
         this.selectedSpot.set(spots.length)
       })
   }
@@ -946,8 +994,16 @@ export class Develop {
   findSpecks() {
     const id = this.photoId()
     if (id === null) return
-    if (this.proposals() === null) this.proposals.set([])
-    this.detect$.next({ id, recipe: this.recipe(), sensitivity: this.sensitivity() })
+    if (this.proposals() === null) {
+      this.proposals.set([])
+      this.onSubject.set(null)
+    }
+    this.detect$.next({
+      id,
+      recipe: this.recipe(),
+      sensitivity: this.sensitivity(),
+      skipSubject: this.skipSubject(),
+    })
   }
 
   setSensitivity(value: number, phase: 'start' | 'move' | 'end' | 'set') {
@@ -966,7 +1022,14 @@ export class Develop {
 
   discardProposals() {
     this.proposals.set(null)
+    this.onSubject.set(null)
     this.finding.set(false)
+  }
+
+  /** Whether "Find specks" skips the subject; looked for again at once while proposals are up. */
+  setSkipSubject(on: boolean) {
+    this.skipSubject.set(on)
+    if (this.proposals() !== null) this.findSpecks()
   }
 
   removeMask(i: number) {

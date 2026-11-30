@@ -413,7 +413,10 @@ public sealed class YapeTools(
         "heal: healed spots (specks, dust, flare dots), a list that replaces the current one, at most 2000. Each: {x, y " +
         "(centre, fractions of the photo as shot, upright, before any turn, straightening or crop), r (radius, a fraction of " +
         "the photo's long edge; make it cover the speck with some margin, e.g. 0.004), dx, dy (optional: where the patch is " +
-        "copied from, relative to the centre in long-edge fractions; omitted = picked automatically nearby)}.";
+        "copied from, relative to the centre in long-edge fractions; omitted = picked automatically nearby), mode (optional: " +
+        "\"clone\" copies the source as it is, for texture and hard edges; omitted = heal, matched to its surroundings), path " +
+        "(optional: a brush stroke from (x, y) through further points [x1, y1, x2, y2, ...], same terms as x and y, at most 256 " +
+        "points; r is then the half-width — for something longer than a speck, like a stray fin or a cable)}.";
 
     static readonly HashSet<string> Settable =
     [
