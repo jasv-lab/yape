@@ -194,7 +194,7 @@ public sealed class YapeTools(
     {
         log.Touch("get_recipe");
         View(id);
-        return develop.Get(id).ToJson();
+        return ForClaude(develop.Get(id)).ToJsonString();
     }
 
     [McpServerTool(Name = "render_preview", ReadOnly = true)]
@@ -216,7 +216,7 @@ public sealed class YapeTools(
             ai: k => aiMasks.Get(file.Path, file.Fingerprint, k)), 82), ct);
         return new CallToolResult
         {
-            Content = [ImageContentBlock.FromBytes(jpeg, "image/jpeg"), new TextContentBlock { Text = "Recipe shown (not saved): " + recipe.ToJson() }],
+            Content = [ImageContentBlock.FromBytes(jpeg, "image/jpeg"), new TextContentBlock { Text = "Recipe shown (not saved): " + ForClaude(recipe).ToJsonString() }],
         };
     }
 
@@ -282,7 +282,7 @@ public sealed class YapeTools(
         await PrepareAiMasks(items.Select(i => (i.Id, i.Recipe)), ct);
         var before = recipes.Set(items);
         log.Record($"Edited {items.Count} photo{(items.Count == 1 ? "" : "s")}: {Summary(changes)}", items.Count, beforeRecipes: before);
-        return JsonSerializer.Serialize(new { updated = items.Count, recipes = items.Select(i => new { i.Id, recipe = JsonNode.Parse(i.Recipe.ToJson()) }) }, Json);
+        return JsonSerializer.Serialize(new { updated = items.Count, recipes = items.Select(i => new { i.Id, recipe = ForClaude(i.Recipe) }) }, Json);
     }
 
     [McpServerTool(Name = "stitch_panorama", Destructive = false)]
@@ -368,7 +368,7 @@ public sealed class YapeTools(
         }
         var before = recipes.Set(items);
         log.Record($"Auto on {items.Count} photo{(items.Count == 1 ? "" : "s")}", items.Count, beforeRecipes: before);
-        return JsonSerializer.Serialize(new { updated = items.Count, recipes = items.Select(i => new { i.Id, recipe = JsonNode.Parse(i.Recipe.ToJson()) }) }, Json);
+        return JsonSerializer.Serialize(new { updated = items.Count, recipes = items.Select(i => new { i.Id, recipe = ForClaude(i.Recipe) }) }, Json);
     }
 
     [McpServerTool(Name = "export_photos", Destructive = false)]
@@ -409,13 +409,17 @@ public sealed class YapeTools(
         "invert: true, exposure: -0.4, saturation: -20}]. Check the result with render_preview. " +
         "Background blur (a shallow depth of field from a depth model): blur 0..100; blurRange 0..100 (how much depth " +
         "stays sharp, default 15); focusX, focusY (both, fractions of the frame before the crop) = where it's sharp, " +
-        "null = automatic (on the subject). Subtle is usually best (20-50); look at the result before saving.";
+        "null = automatic (on the subject). Subtle is usually best (20-50); look at the result before saving. " +
+        "heal: healed spots (specks, dust, flare dots), a list that replaces the current one, at most 2000. Each: {x, y " +
+        "(centre, fractions of the photo as shot, upright, before any turn, straightening or crop), r (radius, a fraction of " +
+        "the photo's long edge; make it cover the speck with some margin, e.g. 0.004), dx, dy (optional: where the patch is " +
+        "copied from, relative to the centre in long-edge fractions; omitted = picked automatically nearby)}.";
 
     static readonly HashSet<string> Settable =
     [
         "exposure", "contrast", "highlights", "shadows", "whites", "blacks", "hdr", "temp", "tint", "vibrance", "saturation",
         "clarity", "sharpening", "vignette", "grain", "look", "lookAmount", "rotate", "angle", "crop", "masks",
-        "blur", "blurRange", "focusX", "focusY",
+        "blur", "blurRange", "focusX", "focusY", "heal",
     ];
 
     /// <summary>Applies a JSON object of changes to a recipe (snake_case accepted), validating keys and the look.</summary>
@@ -503,6 +507,18 @@ public sealed class YapeTools(
         return list;
     }
 
+    /// <summary>
+    /// A recipe as Claude reads it: a long list of healed spots (thousands, after "Find specks") is summed up instead
+    /// of spelled out — tokens are the expensive part, and nobody edits 2000 coordinates by hand.
+    /// </summary>
+    static JsonObject ForClaude(Recipe recipe)
+    {
+        var node = JsonNode.Parse(recipe.ToJson())!.AsObject();
+        if (recipe.Heal is { Length: > 40 } heal)
+            node["heal"] = $"{heal.Length} healed spots (not listed; setting heal replaces them all, null removes them)";
+        return node;
+    }
+
     static string CamelCase(string name)
     {
         if (!name.Contains('_')) return char.ToLowerInvariant(name[0]) + name[1..];
@@ -517,6 +533,7 @@ public sealed class YapeTools(
                 JsonValueKind.Number => $"{p.Name} {p.Value.GetDouble().ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}",
                 JsonValueKind.String => $"{p.Name} {p.Value.GetString()}",
                 JsonValueKind.Null => $"{p.Name} reset",
+                JsonValueKind.Array when p.Name == "heal" => p.Value.GetArrayLength() is var n and > 0 ? $"{n} healed {(n == 1 ? "spot" : "spots")}" : "healed spots removed",
                 JsonValueKind.Array => p.Value.GetArrayLength() is var n and > 0 ? $"{n} {(n == 1 ? "mask" : "masks")}" : "masks removed",
                 _ => p.Name,
             }))

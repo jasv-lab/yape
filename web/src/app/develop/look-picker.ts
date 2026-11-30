@@ -157,12 +157,18 @@ export class LookPicker {
 
   /**
    * The tiles render the edit being made, minus the look — but only once it settles: re-rendering a dozen
-   * tiles on every slider step would compete with the big preview.
+   * tiles on every slider step would compete with the big preview. Healed spots are left out too: invisible at
+   * tile size, and a couple of thousand of them don't fit in a URL.
    */
   private readonly tileBasis = toSignal(
     toObservable(
       computed(() =>
-        JSON.stringify({ ...clean(this.develop.recipe()), look: undefined, lookAmount: undefined }),
+        JSON.stringify({
+          ...clean(this.develop.recipe()),
+          look: undefined,
+          lookAmount: undefined,
+          heal: undefined,
+        }),
       ),
     ).pipe(
       debounceTime(400),

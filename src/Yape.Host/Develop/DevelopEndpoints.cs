@@ -11,6 +11,7 @@ public static class DevelopEndpoints
 {
     public sealed record PreviewRequest(Recipe? Recipe, int Size);
     public sealed record RecipesRequest(PhotoRecipe[] Items);
+    public sealed record HealRequest(Recipe? Recipe, HealSpot[]? Spots, double Sensitivity = 50);
 
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -59,6 +60,28 @@ public static class DevelopEndpoints
             ctx.Response.Headers["X-Yape-Histogram"] = JsonSerializer.Serialize(histogram, Json);
             ctx.Response.Headers.CacheControl = "no-store";
             return Results.File(jpeg, "image/jpeg");
+        });
+
+        // Spot heal (Develop/Heal.cs): sources picked for new spots, so what's saved renders the same at every size…
+        app.MapPost("/api/develop/{id:long}/heal/sources", async (long id, HealRequest req, LibraryStore library, Proxies proxies) =>
+        {
+            if (library.File(id) is not { } file) return Results.NotFound();
+            Foreground.Touch();
+            var recipe = (req.Recipe ?? Recipe.Neutral).Clamped();
+            var spots = (req.Spots ?? []).Where(s => s is not null).Take(HealSpot.Max).Select(s => s.Clamped()).ToArray();
+            var px = await proxies.GetAsync(file.Path, file.Fingerprint, Proxies.Size, recipe);
+            return Results.Ok(new { spots = await Task.Run(() => Heal.Resolve(px, recipe, spots, recipe.Heal)) });
+        });
+
+        // …and specks found in what the crop keeps, proposed (not saved: the UI adds them when they're accepted).
+        app.MapPost("/api/develop/{id:long}/heal/detect", async (long id, HealRequest req, LibraryStore library, Proxies proxies,
+            CancellationToken ct) =>
+        {
+            if (library.File(id) is not { } file) return Results.NotFound();
+            Foreground.Touch();
+            var recipe = (req.Recipe ?? Recipe.Neutral).Clamped();
+            var px = await proxies.GetAsync(file.Path, file.Fingerprint, Proxies.Size, recipe);
+            return Results.Ok(new { spots = await Task.Run(() => Heal.Propose(px, recipe, req.Sensitivity), ct) });
         });
 
         app.MapPost("/api/develop/{id:long}/auto", async (long id, LibraryStore library, Proxies proxies) =>

@@ -12,7 +12,17 @@ import { CdkMenu, CdkMenuItem, CdkMenuTrigger } from '@angular/cdk/menu'
 import { Commands } from '../core/commands'
 import { UiState } from '../core/ui-state'
 import { Icon } from '../ui/icon'
-import { BLUR_RANGE, Develop, FEATHER, Mask, MASK_SLIDERS, Recipe, Section, SECTIONS } from './develop'
+import {
+  BLUR_RANGE,
+  Develop,
+  FEATHER,
+  Mask,
+  MASK_SLIDERS,
+  Recipe,
+  Section,
+  SECTIONS,
+  SENSITIVITY,
+} from './develop'
 import { HistogramView } from './histogram'
 import { LookPicker } from './look-picker'
 import { Slider } from './slider'
@@ -256,6 +266,115 @@ import { Slider } from './slider'
       }
     </section>
 
+    <section #healSection class="border-t border-line">
+      <div class="flex h-8 items-center pr-2 pl-3">
+        <button class="flex flex-1 items-center gap-1.5 text-[12.5px] font-medium" (click)="toggle('heal')">
+          <y-icon
+            [name]="collapsed().has('heal') ? 'chevron-right' : 'chevron-down'"
+            [size]="13"
+            class="text-faint"
+          />
+          Spot heal
+          @if (develop.spots().length) {
+            <span class="font-normal text-faint tabular-nums">{{ develop.spots().length }}</span>
+          }
+        </button>
+        @if (develop.spots().length || develop.proposals() !== null) {
+          <button
+            class="icon-btn h-6 w-6"
+            [class.text-fg]="develop.spotsShown()"
+            [title]="develop.spotsShown() ? 'Hide the spot outlines' : 'Show the spot outlines'"
+            (click)="develop.spotsShown.set(!develop.spotsShown())"
+          >
+            <y-icon [name]="develop.spotsShown() ? 'eye' : 'eye-off'" [size]="13" />
+          </button>
+        }
+        <button
+          class="icon-btn h-6 w-6"
+          [class.text-fg]="develop.healMode()"
+          [title]="commands.tooltip('develop.heal')"
+          (click)="develop.toggleHeal()"
+        >
+          <y-icon name="heal" [size]="13" />
+        </button>
+      </div>
+      @if (!collapsed().has('heal')) {
+        <div class="pb-2">
+          <div class="flex items-center gap-2 px-3 py-1">
+            <button
+              class="btn h-7 flex-1 justify-center"
+              [class.btn-primary]="develop.healMode()"
+              [title]="commands.tooltip('develop.heal')"
+              (click)="develop.toggleHeal()"
+            >
+              <y-icon name="heal" [size]="14" />Heal tool
+            </button>
+            <button
+              class="btn h-7 flex-1 justify-center"
+              [disabled]="develop.proposals() !== null"
+              title="Propose small bright spots on a dark background (floating particles, dust); nothing changes until you add them"
+              (click)="develop.findSpecks()"
+            >
+              <y-icon name="search" [size]="14" />Find specks
+            </button>
+          </div>
+          @if (develop.proposals(); as found) {
+            <y-slider
+              [def]="sensitivity"
+              [value]="develop.sensitivity()"
+              (changed)="develop.setSensitivity($event.value, $event.phase)"
+            />
+            <div class="flex items-center gap-2 px-3 pt-1 text-[12px]">
+              @if (develop.finding()) {
+                <span class="flex flex-1 items-center gap-2 text-muted">
+                  <y-icon name="loader" [size]="13" class="animate-spin" />Looking…
+                </span>
+              } @else {
+                <span class="flex-1 text-muted tabular-nums">
+                  {{ found.length }} {{ found.length === 1 ? 'speck' : 'specks' }} found
+                </span>
+              }
+              <button class="btn h-6 px-2" (click)="develop.discardProposals()">Cancel</button>
+              <button
+                class="btn btn-primary h-6 px-2"
+                [disabled]="!found.length || develop.finding()"
+                (click)="develop.acceptProposals()"
+              >
+                Add
+              </button>
+            </div>
+            <p class="px-3 pt-1 text-[11.5px] leading-relaxed text-faint">
+              Shown healed, ringed in yellow. Lower the sensitivity if it rings things that aren't specks.
+            </p>
+          }
+          @if (develop.spots().length) {
+            <div class="flex items-center gap-2 px-3 pt-1.5 text-[12px]">
+              <span class="flex-1 text-muted tabular-nums">
+                {{ develop.spots().length }} {{ develop.spots().length === 1 ? 'spot' : 'spots' }} healed
+              </span>
+              @if (develop.selectedSpot() !== null) {
+                <button class="btn h-6 px-2" (click)="develop.removeSpot(develop.selectedSpot()!)">
+                  Remove
+                </button>
+              }
+              <button class="btn h-6 px-2" (click)="develop.clearSpots()">Remove all</button>
+            </div>
+          }
+          @if (develop.healMode()) {
+            <p class="px-3 pt-1.5 text-[11.5px] leading-relaxed text-faint">
+              Click a speck to heal it. Drag a ring to move it, its dot to resize ([ and ] too), the dashed
+              circle to copy from elsewhere. Delete removes the picked spot; Esc when done.
+            </p>
+          } @else if (!develop.spots().length && develop.proposals() === null) {
+            <p class="px-3 pt-1 text-[12px] leading-relaxed text-faint">
+              Remove specks, dust and small flare dots: click them with the heal tool (H), or let it find the
+              bright ones on a dark background.
+            </p>
+          }
+        </div>
+      }
+    </section>
+
     <p class="mt-auto px-3 pt-4 text-[11px] leading-relaxed text-faint">
       Hold B for the original · Ctrl+Shift+C / V copy and paste edits · double-click a slider to reset it
     </p>
@@ -272,7 +391,9 @@ export class EditPanel {
   protected readonly maskSliders = MASK_SLIDERS
   protected readonly feather = FEATHER
   protected readonly blurRange = BLUR_RANGE
+  protected readonly sensitivity = SENSITIVITY
   private readonly masksSection = viewChild.required<ElementRef<HTMLElement>>('masksSection')
+  private readonly healSection = viewChild.required<ElementRef<HTMLElement>>('healSection')
 
   constructor() {
     // A mask picked (M, Shift+M, or Claude's): open the section and bring its sliders into view.
@@ -285,7 +406,19 @@ export class EditPanel {
         )
       })
     })
+    effect(() => {
+      if (!this.healing()) return
+      untracked(() => {
+        if (this.collapsed().has('heal')) this.toggle('heal')
+        setTimeout(() =>
+          this.healSection().nativeElement.scrollIntoView({ block: 'nearest', behavior: 'smooth' }),
+        )
+      })
+    })
   }
+
+  /** The heal tool picked (H) or specks being looked for: open its section and bring it into view. */
+  private readonly healing = computed(() => this.develop.healMode() || this.develop.proposals() !== null)
 
   protected add(kind: 'linear' | 'radial') {
     this.commands.execute(kind === 'linear' ? 'develop.addGradient' : 'develop.addRadial')
@@ -301,6 +434,7 @@ export class EditPanel {
   }
 
   protected select(i: number) {
+    this.develop.toggleHeal(false)
     this.develop.selectedMask.set(this.develop.selectedMask() === i ? null : i)
   }
 

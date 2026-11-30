@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, input } from '@an
 import { DomSanitizer } from '@angular/platform-browser'
 import {
   ArrowLeft,
+  Bandage,
   CircleDashed,
   Eye,
   EyeOff,
@@ -46,6 +47,7 @@ type IconNode = [tag: string, attrs: Record<string, string | number | undefined>
 /** Static map: only the icons we use end up in the bundle. */
 const ICONS = {
   back: ArrowLeft,
+  heal: Bandage,
   radial: CircleDashed,
   gradient: Sunset,
   eye: Eye,

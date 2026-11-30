@@ -180,6 +180,9 @@ public sealed record Recipe
     // Local adjustments, in order; null when there are none.
     public Mask[]? Masks { get; init; }
 
+    /// <summary>Healed spots (Develop/Heal.cs), applied before any color work; null when there are none.</summary>
+    public HealSpot[]? Heal { get; init; }
+
     public static readonly Recipe Neutral = new();
 
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
@@ -190,7 +193,7 @@ public sealed record Recipe
     [JsonIgnore]
     public bool IsNeutral => this with { Version = 1 } == Neutral;
 
-    // Equal when they'd serialize the same: records compare arrays (the masks) by reference otherwise.
+    // Equal when they'd serialize the same: records compare arrays (masks, heal spots) by reference otherwise.
     public bool Equals(Recipe? other) => other is not null && ToJson() == other.ToJson();
     public override int GetHashCode() => ToJson().GetHashCode();
 
@@ -217,7 +220,11 @@ public sealed record Recipe
     }
 
     /// <summary>Compact JSON: only the sliders that moved (and the version).</summary>
-    public string ToJson() => JsonSerializer.Serialize(this with { Masks = Masks is { Length: > 0 } ? Masks : null }, Json);
+    public string ToJson() => JsonSerializer.Serialize(this with
+    {
+        Masks = Masks is { Length: > 0 } ? Masks : null,
+        Heal = Heal is { Length: > 0 } ? Heal : null,
+    }, Json);
 
     public static Recipe? FromJson(string? json)
     {
@@ -286,6 +293,7 @@ public sealed record Recipe
             FocusX = FocusX is { } fx && FocusY is { } && double.IsFinite(fx) ? Math.Round(Math.Clamp(fx, 0, 1), 4) : null,
             FocusY = FocusY is { } fy && FocusX is { } && double.IsFinite(fy) ? Math.Round(Math.Clamp(fy, 0, 1), 4) : null,
             Masks = Masks is { Length: > 0 } ? Masks.Where(m => m is not null).Take(Mask.Max).Select(m => m.Clamped()).ToArray() : null,
+            Heal = Heal is { Length: > 0 } ? Heal.Where(s => s is not null).Take(HealSpot.Max).Select(s => s.Clamped()).ToArray() : null,
         };
     }
 }

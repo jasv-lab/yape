@@ -19,7 +19,7 @@ public sealed record Pixels(ushort[] Data, int Width, int Height)
 
 /// <summary>
 /// The one renderer behind previews, edited thumbnails and exports (docs/design.md §6): decode upright to
-/// 16-bit sRGB → the recipe's color LUT → spatial effects (clarity, sharpening, vignette, grain) in libvips.
+/// 16-bit sRGB → geometry → healed spots → the recipe's color LUT → spatial effects (clarity, sharpening, vignette, grain) in libvips.
 /// Spatial radii are relative to the image's size, so a half-size preview looks like the full-size export.
 /// </summary>
 public static class Renderer
@@ -74,6 +74,15 @@ public static class Renderer
         if (recipe with { Rotate = 0, Angle = 0, Crop = null } is { IsNeutral: true }) return src;
 
         var (w, h) = (src.Width, src.Height);
+        // Spots are healed first, on the photo as it came (a copy: the preview's proxy is shared), so the color and
+        // detail work after treats the patch like everything around it.
+        if (recipe.Heal is { Length: > 0 })
+        {
+            src = src with { Data = (ushort[])src.Data.Clone() };
+            Heal.Apply(src.Data, w, h, recipe);
+            Mark("heal");
+            if (recipe with { Rotate = 0, Angle = 0, Crop = null, Heal = null } is { IsNeutral: true }) return src;
+        }
         var lut = ColorLut.Build(recipe);
         // An AI mask whose map isn't there (no model yet) has no effect rather than failing the render.
         var masks = recipe.Masks?.Where(m => m.HasEffect)

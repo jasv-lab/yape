@@ -179,6 +179,14 @@ out Lightroom's `\` for before/after.
   progress in the status bar); after that, a photo's mask takes a moment once ("Finding the subject…": ~2 s with a GPU,
   10–15 s on a CPU) and is instant afterwards. No handles: picking one flashes its red tint for a moment (the eye keeps it on); Invert
   and the sliders work as for the others. Brush and range masks: next.
+- **Spot heal** (section after Masks): **H** (or *Heal tool*) turns the heal tool on — crosshair cursor; a click on
+  the photo heals a spot there at the last size used. The picked spot is ringed in the accent color with a dot on its
+  edge (drag to resize; **[** / **]** too, or set the next spot's size with none picked) and a dashed circle joined to
+  it: where the patch is copied from (picked automatically; drag it to choose another). Drag a ring to move it,
+  **Delete** removes the picked spot, **Esc** puts it down, then leaves the tool. The eye hides the rings (the heals
+  stay). **Find specks** proposes the small bright blobs on a dark background (aquarium particles, dust against a
+  night sky), ringed in yellow and shown healed; **Sensitivity** looks again; **Add** keeps them (one undo step),
+  **Cancel** drops them. Zoom still works as usual (Space, Ctrl+scroll, drag to pan when zoomed).
 - **Edited** photos carry a small sliders pill in the grid, and their thumbnails show the edit.
 
 ## 5. Crop
@@ -240,6 +248,7 @@ out Lightroom's `\` for before/after.
 | Toggle sidebar / panel / filmstrip | Ctrl+B / Tab / F |
 | Edit panel / Info panel | E / I |
 | Crop | R |
+| Heal tool (then [ / ] size, Delete removes) | H |
 | Before (hold) / split | B / Shift+B |
 | Clipping overlay | J |
 | Copy / paste edits | Ctrl+Shift+C / Ctrl+Shift+V |

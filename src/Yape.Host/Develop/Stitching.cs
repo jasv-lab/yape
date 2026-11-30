@@ -21,7 +21,7 @@ public sealed record StitchResult(string Path, int Width, int Height, CropRect? 
 /// <summary>
 /// Panoramas (docs/design.md §7): OpenCV's stitcher — features, matching, bundle adjustment, warp, seams, multi-band
 /// blending — on a background job, one at a time. The frames are rendered with one shared color edit first (the
-/// first photo's, minus what must differ per frame or happen after: geometry, masks, vignette, grain, blur,
+/// first photo's, minus what must differ per frame or happen after: geometry, masks, healed spots, vignette, grain, blur,
 /// sharpening), so seams don't show tone jumps. The result is a new photo in `yape-derived` next to the sources —
 /// originals are never written — with a crop (in its sidecar, so the scan picks it up) that hides the stitcher's
 /// ragged black edges; the crop is an edit like any other, so the edges can be had back.
@@ -118,6 +118,7 @@ public sealed class Stitching(LibraryStore store, Scanner scanner, Events events
         Angle = 0,
         Crop = null,
         Masks = null,
+        Heal = null,
         Vignette = 0,
         Grain = 0,
         Blur = 0,

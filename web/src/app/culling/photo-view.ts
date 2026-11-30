@@ -20,7 +20,8 @@ import { Icon } from '../ui/icon'
 import { Develop } from '../develop/develop'
 import { CropOverlay } from '../develop/crop-overlay'
 import { MaskOverlay } from '../develop/mask-overlay'
-import { outputSize } from '../develop/develop'
+import { HealOverlay } from '../develop/heal-overlay'
+import { HealFrame, outputSize } from '../develop/develop'
 import { EditPanel } from '../develop/edit-panel'
 import { MarksBadges } from './marks-badges'
 
@@ -40,7 +41,7 @@ const MAX_ZOOM = 8
 @Component({
   selector: 'y-photo-view',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Icon, MarksBadges, EditPanel, CropOverlay, MaskOverlay],
+  imports: [Icon, MarksBadges, EditPanel, CropOverlay, MaskOverlay, HealOverlay],
   host: {
     class: 'absolute inset-0 z-10 flex flex-col bg-canvas focus-container',
     tabindex: '0',
@@ -77,7 +78,7 @@ const MAX_ZOOM = 8
           #stage
           class="stage relative min-h-0 min-w-0 flex-1 overflow-hidden"
           [class.zoomed]="zoomed()"
-          [class.picking]="develop.pickingFocus()"
+          [class.picking]="develop.pickingFocus() || (develop.healMode() && develop.photoId() === p.id)"
           (mousedown)="onDown($event)"
           (click)="onStageClick($event)"
           (wheel)="onWheel($event)"
@@ -103,6 +104,9 @@ const MAX_ZOOM = 8
             }
             @if (develop.activeMask() && develop.photoId() === p.id && !before() && !develop.cropDraft()) {
               <y-mask-overlay [w]="b.w" [h]="b.h" />
+            }
+            @if (healShown() && develop.photoId() === p.id && !before() && !develop.cropDraft()) {
+              <y-heal-overlay [w]="b.w" [h]="b.h" />
             }
           </div>
           @if (before()) {
@@ -296,6 +300,13 @@ export class PhotoView {
     if (this.ui.state().editPanel && preview?.photoId === p.id) return preview.url
     return this.library.thumbUrl(p, 1600)
   }
+
+  /** Heal spots drawn over the photo: while healing or deciding on found specks, unless hidden. */
+  protected readonly healShown = computed(
+    () =>
+      this.develop.spotsShown() &&
+      (this.develop.healMode() || this.develop.proposals() !== null || this.develop.selectedSpot() !== null),
+  )
 
   /** Zoom as a factor of 100 % (1 = one image pixel per screen pixel); null = fit. */
   private readonly zoom = signal<number | null>(null)
@@ -510,6 +521,11 @@ export class PhotoView {
       e.stopPropagation()
       return
     }
+    if (this.healKeys(e)) {
+      e.preventDefault()
+      e.stopPropagation()
+      return
+    }
     // Esc puts a selected mask down first (its handles go away), before it would close anything.
     if (e.key === 'Escape' && this.develop.pickingFocus()) {
       e.preventDefault()
@@ -569,6 +585,33 @@ export class PhotoView {
     e.preventDefault()
     e.stopPropagation()
     action()
+  }
+
+  /**
+   * The heal tool's keys: Delete removes the picked spot, [ and ] size it (or the next one), Esc puts the spot down,
+   * then drops found specks, then leaves the tool. True when the key was the tool's.
+   */
+  private healKeys(e: KeyboardEvent): boolean {
+    const d = this.develop
+    if (e.target instanceof HTMLInputElement || e.ctrlKey || e.metaKey || e.altKey) return false
+    const i = d.selectedSpot()
+    if ((e.key === 'Delete' || e.key === 'Backspace') && i !== null) {
+      d.removeSpot(i)
+      return true
+    }
+    if ((e.key === '[' || e.key === ']') && (d.healMode() || i !== null)) {
+      const k = e.key === ']' ? 1.2 : 1 / 1.2
+      const spot = i !== null ? d.spots()[i] : null
+      if (spot) d.updateSpot(i!, { r: Math.min(0.1, Math.max(0.0005, spot.r * k)) }, 'set', 'Resize spot')
+      else d.spotSize.set(Math.min(0.1, Math.max(0.0005, d.spotSize() * k)))
+      return true
+    }
+    if (e.key !== 'Escape') return false
+    if (i !== null) d.selectedSpot.set(null)
+    else if (d.proposals() !== null) d.discardProposals()
+    else if (d.healMode()) d.toggleHeal(false)
+    else return false
+    return true
   }
 
   private center() {
@@ -682,6 +725,17 @@ export class PhotoView {
       if (fx < 0 || fy < 0 || fx > 1 || fy > 1) return
       const c = this.develop.recipe().crop ?? { x: 0, y: 0, w: 1, h: 1 }
       this.develop.setFocus({ x: c.x + fx * c.w, y: c.y + fy * c.h })
+      return
+    }
+    // The heal tool: the click is a speck to heal (in the photo as shot, whatever the turns and crop).
+    if (this.develop.healMode()) {
+      const b = this.box()
+      const x = e.clientX - rect.left - b.x
+      const y = e.clientY - rect.top - b.y
+      if (x < 0 || y < 0 || x > b.w || y > b.h) return
+      const { u, v } = new HealFrame(this.develop.recipe(), b.w, b.h).fromBox(x, y)
+      if (u < 0 || v < 0 || u > 1 || v > 1) return
+      this.develop.addSpot(u, v)
       return
     }
     this.toggleZoom({ x: e.clientX - rect.left, y: e.clientY - rect.top })

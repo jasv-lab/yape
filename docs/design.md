@@ -24,7 +24,8 @@ small interfaces (§11).
 - RAW and HEIC. JPEG and TIFF only — but the pipeline is linear float from day one, so RAW (LibRaw) can slot in
   as another decoder without changing the edit model.
 - Local adjustments (brushes, masks, AI subject masks), healing/clone. Global edits first — local adjustments
-  are planned next (§6, *Local adjustments*); healing/clone stays out.
+  are planned next (§6, *Local adjustments*); healing/clone stays out. *(Since built: masks, and spot heal for
+  specks and dust — §6, *Spot heal*. Free clone/heal brushes for bigger objects stay out.)*
 - Import/copy into a managed library, cloud sync, mobile. Photos stay where they are.
 - An in-app AI chat. MCP first, like yadbc.
 
@@ -310,6 +311,51 @@ The plan, of which the rest is still to come:
   the selected mask as a tint; **MCP:** Claude adds masks by name ("brighten the subject, darken the sky"), which
   is where AI masks shine.
 
+### Spot heal (`Develop/Heal.cs`)
+**Why (Nov 30):** real photos kept needing it — lens-flare dots on Iceland frames, and a reef-tank shoot where a
+coral beauty angelfish sat on dark blue water full of floating white particles (one frame: ~1600 specks the finder
+proposes at the default sensitivity). Specks only, not a clone brush: small round spots on a fairly even background.
+
+- **Recipe:** `heal` — a list (≤ 2000, null when none) of `{x, y, r, dx?, dy?}`. **Anchored to the photo as shot**:
+  x, y are fractions of the upright original's width and height, r and the source offset (dx, dy) fractions of its
+  long edge in the original's orientation. Unlike masks (which live in the frame before the crop, after turning and
+  straightening), a spot must stay on its speck when the photo is straightened or turned later — a mask a few pixels
+  off is invisible, a heal a few pixels off brings the speck back. `HealFrame` maps both ways (turns → straightening
+  about the frame's centre → crop; the same math as `MaskField.ToOriginal`, forwards too; the UI has a TS copy);
+  tested through libvips' own turning and straightening. Old recipes simply have no `heal`.
+- **Where it runs:** right after geometry, before the color LUT (on a copy — the preview's proxy is shared), so
+  white balance, tone, looks, clarity, sharpening and grain all treat the patch like the photo around it. Thumbnails,
+  previews and exports go through the same `Renderer.Apply`; the cropped-proxy cache is untouched (keyed by geometry).
+- **The heal:** copy a patch from the source at a **whole-pixel** offset (a fractional one would bilinear-smooth the
+  patch, and a smoothed disc shows on noisy dark water), shift it by the difference of the two surroundings — per
+  channel, a plane through the medians of eight sectors of the ring just outside the spot (1–1.35 r): medians, so
+  another speck in the ring doesn't tint the patch; a plane, so a gradient carries through — and blend it in: full
+  inside half the radius, smoothstep to nothing at r. No Poisson solve: for spots this size the shifted patch is
+  indistinguishable and costs microseconds (2000 spots: well under a second at full size).
+- **Source:** stored when the UI adds a spot (`POST /api/develop/{id}/heal/sources`, picked on the 2560 px proxy
+  with the recipe's geometry), so preview and export copy the same patch; a spot without one (hand-written, MCP) is
+  picked at render time. Picking: 48 candidates 2.6–4.5 radii away in 16 directions, inside the photo, clear of every
+  other spot; cost = texture mismatch of the rings after the mean shift + the shift itself + a heavy penalty for
+  anything in the candidate's inside standing out more than 3σ from its own ring (a speck in the patch) + a little
+  for distance. Sample points scale with r, so sizes agree.
+- **Find specks** (`POST /api/develop/{id}/heal/detect`, `Heal.FindSpecks`), on the cropped 2560 px proxy: luminance
+  lightly smoothed; a **white top-hat** (minus its morphological opening with a square ~1.2 % of the long edge,
+  ≥ 15 px) keeps what's bright and smaller than that; threshold = noise (MAD of luma minus a σ 2 blur) × 12…4 plus
+  0.03…0 as Sensitivity goes 0…100. A blob counts when it's small (≤ 0.8 of the square), roundish (aspect ≤ 3,
+  fills ≥ 30 % of its box), on a dark opened background (< 0.45), and **alone**: few bright pixels on two rings
+  around it, and those rings as quiet as water (robust spread ≤ 2.5 × noise) — that last test took proposals on the
+  angelfish's dark, finely detailed head from ~230 to a handful while keeping the water's. Radius = the blob's
+  extent down to a third of the threshold × 1.35 + 1.5 px (out-of-focus particles are soft discs). Proposals come
+  back with sources, most obvious first, minus those an existing spot covers; ~0.2 s to find, ~1 s with sources.
+- **UI:** heal tool (H), click to add, drag to move / resize / move the source, Delete, show/hide rings; Find specks
+  shows proposals healed (they ride along in the preview's recipe) until *Add* (ui.md §4). The look picker's tiles
+  leave the spots out of their URL (2000 spots don't fit in one; invisible at tile size anyway).
+- **MCP:** `heal` in `edit_photos` / `render_preview`; recipes with more than 40 spots are summed up ("1661 healed
+  spots") in what tools return, instead of 100 KB of coordinates.
+- Stitching's shared edit drops spots (they belong to one frame). *Later:* an AI subject mask to keep proposals off
+  the subject entirely; a feather control; dark specks (dust on a bright sky) — the same finder on the inverted
+  luminance.
+
 ### Geometry: rotate, straighten, crop
 - Recipe: `rotate` (quarter turns clockwise), `angle` (straightening, degrees clockwise, +/-45: the photo turns
   inside a frame of the same size), `crop` (x, y, w, h as fractions of that frame). Applied **first**
@@ -465,6 +511,7 @@ Same job, dialog-driven (*Merge photos…*: one choice list) and MCP `merge_phot
 - The grid marks photos Claude changed (`ClaudeLog.Touched()`: photo → latest change, sent with writes and
   undos only, since a bulk change can name thousands; docs/ui.md §7).
 - Later: `stitch`, collections/tags, masks by name ("subject", "sky") once local adjustments exist.
+- `heal` (spot heal, §6) is settable like masks; long spot lists are summarised in tool output.
 
 ## 10. UI sketch
 
@@ -533,6 +580,6 @@ logos, no claim of accuracy.
 4. Develop: recipe model, renderer + LUT compile, basic sliders, histogram, export.
 5. MCP: read + cull tools and contact sheets; then develop/export tools.
 6. Profiles & film sims, presets, Auto.
-7. Local adjustments: gradients and radial ✓, AI subject/background/sky ✓, edge refinement ✓, background blur ✓; brush, range masks.
+7. Local adjustments: gradients and radial ✓, AI subject/background/sky ✓, edge refinement ✓, background blur ✓, spot heal ✓; brush, range masks.
 8. Stitching ✓ (panorama, flat); stacking ✓ (HDR, long exposure, remove moving things, upscale 2×, night sky).
 9. Tags/collections, then CLIP search.

@@ -28,6 +28,120 @@ export type Recipe = Partial<Record<SliderKey, number>> & {
   /** The point focused on (fractions of the frame before the crop); absent = automatic (the subject). */
   focusX?: number
   focusY?: number
+  /** Healed spots (Develop/Heal.cs), applied before any color work. */
+  heal?: HealSpot[]
+}
+
+/**
+ * A healed spot: centre as fractions of the photo as shot (upright, before turns, straightening and crop), radius and
+ * source offset as fractions of its long edge — so it stays on its speck whatever the geometry does.
+ */
+export interface HealSpot {
+  x: number
+  y: number
+  r: number
+  /** Where the patch comes from, relative to the centre; absent = picked automatically. */
+  dx?: number
+  dy?: number
+}
+
+/** The most spots a photo keeps (HealSpot.Max): a reef tank's water can hold a couple of thousand specks. */
+export const MAX_SPOTS = 2000
+
+const round5 = (v: number) => Math.round(v * 1e5) / 1e5
+
+function cleanSpot(s: HealSpot): HealSpot {
+  const out: HealSpot = { x: round5(s.x), y: round5(s.y), r: round5(s.r) }
+  if (s.dx !== undefined && s.dy !== undefined && (s.dx || s.dy)) {
+    out.dx = round5(s.dx)
+    out.dy = round5(s.dy)
+  }
+  return out
+}
+
+/**
+ * Between the photo as shot (where heal spots live) and the photo box, which shows it turned, straightened and
+ * cropped — Develop/Heal.cs HealFrame, in box px. Straightening turns the photo about the frame's centre.
+ */
+export class HealFrame {
+  private readonly fw: number
+  private readonly fh: number
+  private readonly ox: number
+  private readonly oy: number
+  private readonly cos: number
+  private readonly sin: number
+  private readonly rotate: number
+
+  constructor(r: Recipe, boxW: number, boxH: number) {
+    const c = r.crop ?? { x: 0, y: 0, w: 1, h: 1 }
+    this.fw = boxW / c.w
+    this.fh = boxH / c.h
+    this.ox = c.x * this.fw
+    this.oy = c.y * this.fh
+    const a = ((r.angle ?? 0) * Math.PI) / 180
+    this.cos = Math.cos(a)
+    this.sin = Math.sin(a)
+    this.rotate = (((r.rotate ?? 0) % 4) + 4) % 4
+  }
+
+  /** Box px per unit of the photo's long edge. */
+  get scale() {
+    return Math.max(this.fw, this.fh)
+  }
+
+  toBox(u: number, v: number) {
+    const [a, b] = [
+      [u, v],
+      [1 - v, u],
+      [1 - u, 1 - v],
+      [v, 1 - u],
+    ][this.rotate]
+    const ax = a * this.fw - this.fw / 2
+    const by = b * this.fh - this.fh / 2
+    return {
+      x: this.fw / 2 + ax * this.cos - by * this.sin - this.ox,
+      y: this.fh / 2 + ax * this.sin + by * this.cos - this.oy,
+    }
+  }
+
+  fromBox(x: number, y: number) {
+    const dx = x + this.ox - this.fw / 2
+    const dy = y + this.oy - this.fh / 2
+    const a = (this.fw / 2 + dx * this.cos + dy * this.sin) / this.fw
+    const b = (this.fh / 2 - dx * this.sin + dy * this.cos) / this.fh
+    const [u, v] = [
+      [a, b],
+      [b, 1 - a],
+      [1 - a, 1 - b],
+      [1 - b, a],
+    ][this.rotate]
+    return { u, v }
+  }
+
+  /** A vector in long-edge units → box px. */
+  vecToBox(dx: number, dy: number) {
+    const [a0, b0] = [
+      [dx, dy],
+      [-dy, dx],
+      [-dx, -dy],
+      [dy, -dx],
+    ][this.rotate]
+    const a = a0 * this.scale
+    const b = b0 * this.scale
+    return { x: a * this.cos - b * this.sin, y: a * this.sin + b * this.cos }
+  }
+
+  vecFromBox(x: number, y: number) {
+    const a = (x * this.cos + y * this.sin) / this.scale
+    const b = (-x * this.sin + y * this.cos) / this.scale
+    const [dx, dy] = [
+      [a, b],
+      [b, -a],
+      [-a, -b],
+      [-b, a],
+    ][this.rotate]
+    return { dx, dy }
+  }
 }
 
 /** The sliders a mask has (the Light and Color ones). */
@@ -258,6 +372,16 @@ export const BLUR_RANGE: SliderDef = {
   neutral: 15,
 }
 
+/** How faint a speck "Find specks" still proposes. */
+export const SENSITIVITY: SliderDef = {
+  key: 'sensitivity' as SliderKey,
+  label: 'Sensitivity',
+  min: 0,
+  max: 100,
+  step: 1,
+  neutral: 50,
+}
+
 export const FEATHER: SliderDef = {
   key: 'feather' as SliderKey,
   label: 'Feather',
@@ -288,6 +412,7 @@ export function clean(r: Recipe): Recipe {
   if (r.crop && !isFull(r.crop)) out.crop = r.crop
   for (const s of ALL_SLIDERS) if (r[s.key]) out[s.key] = r[s.key]
   if (r.masks?.length) out.masks = r.masks.map(cleanMask)
+  if (r.heal?.length) out.heal = r.heal.slice(0, MAX_SPOTS).map(cleanSpot)
   if (r.blur) {
     if (r.blurRange !== undefined && r.blurRange !== 15) out.blurRange = r.blurRange
     if (r.focusX !== undefined && r.focusY !== undefined) {
@@ -344,6 +469,9 @@ export class Develop {
     if (hover !== undefined) r = { ...r, look: hover ?? undefined, lookAmount: undefined }
     // Crop mode shows the whole frame (turned, not straightened or cropped): the overlay does the rest.
     if (draft) r = { ...r, rotate: draft.rotate, angle: undefined, crop: undefined }
+    // Found specks show healed while you decide whether to keep them.
+    const proposed = this.proposals()
+    if (proposed?.length) r = { ...r, heal: [...(r.heal ?? []), ...proposed].slice(0, MAX_SPOTS) }
     return r
   })
   /** Crop mode (R): the work in progress, or null. */
@@ -364,6 +492,21 @@ export class Develop {
     const i = this.selectedMask()
     return i === null ? null : (this.recipe().masks?.[i] ?? null)
   })
+  /** The heal tool (H): a click on the photo heals a spot there. */
+  readonly healMode = signal(false)
+  /** The spot being worked on (its index): its handles and source show on the photo. */
+  readonly selectedSpot = signal<number | null>(null)
+  /** Spot outlines drawn over the photo (the heals apply either way). */
+  readonly spotsShown = signal(true)
+  /** A new spot's radius (a fraction of the long edge): the last size you gave one. */
+  readonly spotSize = signal(0.004)
+  /** Specks "Find specks" proposes, shown healed until you add or drop them; null when not looking. */
+  readonly proposals = signal<HealSpot[] | null>(null)
+  readonly sensitivity = signal(50)
+  readonly finding = signal(false)
+  readonly spots = computed(() => this.recipe().heal ?? [])
+  private readonly detect$ = new Subject<{ id: number; recipe: Recipe; sensitivity: number }>()
+
   /** The recipe for this photo has arrived (crop mode waits for it). */
   private readonly loaded = signal(false)
   private pendingCrop = false
@@ -424,6 +567,32 @@ export class Develop {
         if (old) URL.revokeObjectURL(old.url)
       })
 
+    // Finding specks: again whenever the sensitivity moves; the newest request wins.
+    this.detect$
+      .pipe(
+        debounceTime(150),
+        switchMap(({ id, recipe, sensitivity }) => {
+          this.finding.set(true)
+          return this.http
+            .post<{ spots: HealSpot[] }>(`/api/develop/${id}/heal/detect`, {
+              recipe: clean(recipe),
+              sensitivity,
+            })
+            .pipe(
+              map((r) => ({ id, spots: r.spots })),
+              catchError((e) => {
+                this.notices.show(`Couldn't look for specks: ${errorText(e)}`, 'error')
+                return of(null)
+              }),
+            )
+        }),
+        takeUntilDestroyed(destroy),
+      )
+      .subscribe((r) => {
+        this.finding.set(false)
+        if (r && this.photoId() === r.id && this.proposals() !== null) this.proposals.set(r.spots)
+      })
+
     // Saved a moment after the last change (one request per pause, not per slider step).
     this.save$
       .pipe(
@@ -474,6 +643,23 @@ export class Develop {
         run: () => this.addMask('radial', this.frameAspect()),
       },
       {
+        id: 'develop.heal',
+        label: 'Heal spots (click a speck to remove it)',
+        group: 'Develop',
+        icon: 'heal',
+        shortcut: 'H',
+        when: () => this.photoId() !== null && !this.cropDraft(),
+        run: () => this.toggleHeal(),
+      },
+      {
+        id: 'develop.findSpecks',
+        label: 'Find specks (small bright spots on a dark background)',
+        group: 'Develop',
+        icon: 'heal',
+        when: () => this.photoId() !== null && !this.cropDraft(),
+        run: () => this.findSpecks(),
+      },
+      {
         id: 'develop.copy',
         label: 'Copy edits',
         group: 'Develop',
@@ -500,6 +686,8 @@ export class Develop {
     this.cropDraft.set(null)
     this.selectedMask.set(null)
     this.pickingFocus.set(false)
+    this.selectedSpot.set(null)
+    this.proposals.set(null)
     this.loaded.set(false)
     this.http.get<Recipe>(`/api/develop/${id}/recipe`).subscribe((r) => {
       if (this.photoId() !== id) return
@@ -547,6 +735,9 @@ export class Develop {
   close() {
     this.cropDraft.set(null)
     this.selectedMask.set(null)
+    this.selectedSpot.set(null)
+    this.proposals.set(null)
+    this.healMode.set(false)
     this.pendingCrop = false
     this.photoId.set(null)
     const old = this.preview()
@@ -645,6 +836,7 @@ export class Develop {
         ? { kind, x1: 0.5, y1: 0, x2: 0.5, y2: 0.5 }
         : // Round on screen: the radii are fractions of width and height.
           { kind, cx: 0.5, cy: 0.5, rx: 0.2, ry: Math.min(0.2 * frameAspect, 0.45) }
+    this.toggleHeal(false)
     this.replace(
       { ...this.recipe(), masks: [...masks, mask] },
       kind === 'linear' ? 'Add gradient' : 'Add radial',
@@ -665,9 +857,116 @@ export class Develop {
       const masks = this.recipe().masks ?? []
       const mask: Mask = which === 'background' ? { kind, invert: true } : { kind }
       const label = { subject: 'Add subject', background: 'Add background', sky: 'Add sky' }[which]
+      this.toggleHeal(false)
       this.replace({ ...this.recipe(), masks: [...masks, mask] }, label)
       this.selectedMask.set(masks.length)
     })
+  }
+
+  /** The heal tool on or off; on, masks and focus picking step aside (one tool on the photo at a time). */
+  toggleHeal(on = !this.healMode()) {
+    this.healMode.set(on)
+    if (on) {
+      this.selectedMask.set(null)
+      this.pickingFocus.set(false)
+      this.spotsShown.set(true)
+    } else {
+      this.selectedSpot.set(null)
+    }
+  }
+
+  /**
+   * Heals a spot at (u, v) of the photo as shot. Its source is picked by the backend first (on the proxy, a few ms),
+   * so what's saved renders the same at every size; if that fails, it's picked at render time instead.
+   */
+  addSpot(u: number, v: number) {
+    const id = this.photoId()
+    if (id === null) return
+    if (this.spots().length >= MAX_SPOTS) {
+      this.notices.show(`${MAX_SPOTS} spots is the most a photo can have.`)
+      return
+    }
+    const spot: HealSpot = { x: u, y: v, r: this.spotSize() }
+    this.http
+      .post<{ spots: HealSpot[] }>(`/api/develop/${id}/heal/sources`, {
+        recipe: clean(this.recipe()),
+        spots: [spot],
+      })
+      .pipe(
+        map((r) => r.spots[0] ?? spot),
+        catchError(() => of(spot)),
+      )
+      .subscribe((s) => {
+        if (this.photoId() !== id) return
+        const spots = this.spots()
+        this.replace({ ...this.recipe(), heal: [...spots, s] }, 'Heal spot')
+        this.selectedSpot.set(spots.length)
+      })
+  }
+
+  /** Changes spot i (moved, resized, its source dragged) with the same gesture phases as a slider. */
+  updateSpot(
+    i: number,
+    patch: Partial<HealSpot>,
+    phase: 'start' | 'move' | 'end' | 'set',
+    label = 'Heal spot',
+  ) {
+    if (phase === 'start') {
+      this.gestureBefore = this.recipe()
+      this.dragging.set(true)
+      return
+    }
+    const prior = this.recipe()
+    if (phase === 'move' && !this.gestureBefore) this.gestureBefore = prior
+    if (patch.r !== undefined) this.spotSize.set(patch.r)
+    this.recipe.update((r) => ({
+      ...r,
+      heal: (r.heal ?? []).map((s, j) => (j === i ? { ...s, ...patch } : s)),
+    }))
+    if (phase === 'move') return
+    this.dragging.set(false)
+    const before = phase === 'set' ? prior : (this.gestureBefore ?? prior)
+    this.gestureBefore = null
+    this.commit(before, label)
+  }
+
+  removeSpot(i: number) {
+    const heal = [...this.spots()]
+    heal.splice(i, 1)
+    this.selectedSpot.set(null)
+    this.replace({ ...this.recipe(), heal }, 'Remove spot')
+  }
+
+  clearSpots() {
+    this.selectedSpot.set(null)
+    this.replace({ ...this.recipe(), heal: undefined }, 'Remove all spots')
+  }
+
+  /** Looks for specks (again at each sensitivity change while the proposals are up). */
+  findSpecks() {
+    const id = this.photoId()
+    if (id === null) return
+    if (this.proposals() === null) this.proposals.set([])
+    this.detect$.next({ id, recipe: this.recipe(), sensitivity: this.sensitivity() })
+  }
+
+  setSensitivity(value: number, phase: 'start' | 'move' | 'end' | 'set') {
+    if (phase === 'start') return
+    this.sensitivity.set(value)
+    if (phase !== 'move') this.findSpecks()
+  }
+
+  acceptProposals() {
+    const found = this.proposals() ?? []
+    this.proposals.set(null)
+    if (!found.length) return
+    const heal = [...this.spots(), ...found].slice(0, MAX_SPOTS)
+    this.replace({ ...this.recipe(), heal }, `Heal ${found.length} speck${found.length > 1 ? 's' : ''}`)
+  }
+
+  discardProposals() {
+    this.proposals.set(null)
+    this.finding.set(false)
   }
 
   removeMask(i: number) {
